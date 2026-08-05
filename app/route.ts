@@ -4,7 +4,7 @@ export async function GET() {
   return NextResponse.json({
     status: 'online',
     message: 'Daily Accounting REST API Server for Flutter Frontend',
-    version: '1.0.0',
+    version: '1.1.0',
     endpoints: {
       auth: {
         login: 'POST /api/auth/login',
@@ -17,6 +17,10 @@ export async function GET() {
         create: 'POST /api/transactions',
         update: 'PUT /api/transactions/:id',
         delete: 'DELETE /api/transactions/:id',
+      },
+      meta: {
+        categories: 'GET /api/categories',
+        reportsSummary: 'GET /api/reports/summary?month=YYYY-MM',
       },
     },
   });
