@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
 import { signToken } from '@/lib/auth';
+import { logEvent } from '@/lib/logger';
 
 export async function POST(request: Request) {
   try {
@@ -47,6 +48,18 @@ export async function POST(request: Request) {
       email: user.email,
       fname: user.fname,
       lname: user.lname,
+    });
+
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+
+    // Log login event
+    await logEvent({
+      userId: user.id,
+      action: 'USER_LOGIN',
+      details: { email: user.email },
+      ipAddress,
+      userAgent,
     });
 
     const response = NextResponse.json(
