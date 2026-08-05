@@ -12,7 +12,7 @@
     "@neondatabase/serverless": "^0.9.4",
     "bcryptjs": "^2.4.3",
     "jsonwebtoken": "^9.0.2",
-    "lucide-react": "^0.378.0",
+    "lucide-react": "^0.474.0",
     "next": "^16.3.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"

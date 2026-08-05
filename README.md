@@ -14,6 +14,7 @@
   - [1. ระบบยืนยันตัวตน (Authentication API)](#1-ระบบยืนยันตัวตน-authentication-api)
   - [2. ระบบจัดการรายรับ-รายจ่าย (Transactions API)](#2-ระบบจัดการรายรับ-รายจ่าย-transactions-api)
   - [3. หมวดหมู่และรายงานสรุป (Categories & Analytics API)](#3-หมวดหมู่และรายงานสรุป-categories--analytics-api)
+  - [4. ระบบบันทึกประวัติการใช้งาน (System Logs API)](#4-ระบบบันทึกประวัติการใช้งาน-system-logs-api)
 - [📱 คู่มือการนำไปใช้กับ Flutter (Flutter Integration Guide)](#-คู่มือการนำไปใช้กับ-flutter-flutter-integration-guide)
 
 ---
@@ -62,6 +63,7 @@ backend/
 ├── lib/
 │   ├── auth.ts                          # ระบบสร้าง/ตรวจสอบ JWT Token
 │   └── db.ts                            # ระบบเชื่อมต่อ Neon Serverless Postgres Pool
+├── proxy.ts                             # Centralized CORS & Rate Limiting Proxy Middleware
 ├── .env                                 # ไฟล์เก็บตัวแปรสภาพแวดล้อม (DATABASE_URL, JWT_SECRET)
 ├── .gitignore                           # ละเว้นไฟล์ความลับและโฟลเดอร์ที่ไม่ต้องการ commit
 ├── schema.sql                           # สคริปต์สร้างตารางฐานข้อมูล SQL
@@ -343,6 +345,64 @@ Content-Type: application/json
     { "category": "อาหารและเครื่องดื่ม", "type": "expense", "total": 4500.00, "count": 20 },
     { "category": "การเดินทาง / น้ำมัน", "type": "expense", "total": 2500.00, "count": 8 }
   ]
+}
+```
+
+#### 🔹 3.3 ดึงข้อมูล API Status และ Endpoint Overview
+- **Endpoint**: `GET /`
+- **Response (200 OK)**:
+```json
+{
+  "status": "online",
+  "message": "Daily Accounting REST API Server for Flutter Frontend",
+  "version": "1.2.0",
+  "endpoints": { ... }
+}
+```
+
+---
+
+### 4. ระบบบันทึกประวัติการใช้งาน (System Logs API)
+
+#### 🔹 4.1 ดึงข้อมูล Audit Logs (Get Audit Logs - Admin Only)
+- **Endpoint**: `GET /api/logs`
+- **Header**: `x-admin-key: <ADMIN_KEY>`
+- **Query Parameters (ตัวเลือกเสริม)**:
+  - `limit`: จำนวนรายการที่ต้องการดึง (default: `50`, max: `200`)
+  - `action`: กรองตามประเภท Action (เช่น `AUTH_LOGIN`, `TRANSACTION_CREATE`)
+- **Response (200 OK)**:
+```json
+{
+  "total": 1,
+  "logs": [
+    {
+      "id": "1",
+      "user_id": "e3b0c442-98fc-42c2-8419-482d8c36b856",
+      "user_email": "somchai@example.com",
+      "action": "AUTH_LOGIN",
+      "details": { "ip": "127.0.0.1" },
+      "ip_address": "127.0.0.1",
+      "user_agent": "Mozilla/5.0...",
+      "created_at": "2026-08-05T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### 🔹 4.2 บันทึก Log เหตุการณ์ (Submit Audit Log)
+- **Endpoint**: `POST /api/logs`
+- **Header**: `Authorization: Bearer <token>` หรือ `x-admin-key: <ADMIN_KEY>`
+- **Request Body**:
+```json
+{
+  "action": "APP_EVENT",
+  "details": { "info": "ข้อมูลเพิ่มเติม" }
+}
+```
+- **Response (201 Created)**:
+```json
+{
+  "message": "Log recorded successfully"
 }
 ```
 
