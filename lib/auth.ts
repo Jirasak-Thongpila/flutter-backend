@@ -1,7 +1,11 @@
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-key-change-in-prod';
+if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
+  throw new Error('FATAL: JWT_SECRET environment variable is required in production.');
+}
+
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key-only-change-in-prod';
 
 export interface TokenPayload {
   userId: string;

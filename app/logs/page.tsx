@@ -143,9 +143,6 @@ export default function LogsDashboardPage() {
               {loading ? 'Verifying...' : 'Unlock Logs Dashboard 🔓'}
             </button>
           </form>
-          <div style={styles.passcodeHint}>
-            Default key in development: <code>admin1234</code> (set <code>ADMIN_KEY</code> in .env)
-          </div>
         </div>
       </div>
     );

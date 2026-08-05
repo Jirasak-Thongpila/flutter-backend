@@ -1,19 +1,30 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { logEvent } from '@/lib/logger';
 
+function safeCompare(a: string, b: string): boolean {
+  try {
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  } catch (e) {
+    return false;
+  }
+}
+
 /**
  * GET /api/logs
- * Fetches recent audit logs. Accessible by authenticated users or for debugging.
- * Optional Query Params: limit (default: 50), action
+ * Fetches recent audit logs. Requires Admin Key.
  */
 export async function GET(request: Request) {
   try {
     const adminKey = request.headers.get('x-admin-key');
     const expectedAdminKey = process.env.ADMIN_KEY || 'admin1234';
 
-    if (!adminKey || adminKey !== expectedAdminKey) {
+    if (!adminKey || !safeCompare(adminKey, expectedAdminKey)) {
       return NextResponse.json(
         { error: 'Unauthorized: Admin passcode is required to view system logs.' },
         { status: 401 }
@@ -21,7 +32,8 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '50', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Math.min(Math.max(1, isNaN(rawLimit) ? 50 : rawLimit), 200);
     const action = searchParams.get('action');
 
     let sql = `
@@ -64,7 +76,7 @@ export async function GET(request: Request) {
   } catch (error: any) {
     console.error('Error fetching logs:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to fetch logs' },
+      { error: 'Internal server error while fetching logs.' },
       { status: 500 }
     );
   }
@@ -72,15 +84,26 @@ export async function GET(request: Request) {
 
 /**
  * POST /api/logs
- * Submit a log entry from Flutter app or client side.
+ * Submit a log entry. Requires Auth user or Admin Key.
  */
 export async function POST(request: Request) {
   try {
     const authUser = await getAuthUser(request);
+    const adminKey = request.headers.get('x-admin-key');
+    const expectedAdminKey = process.env.ADMIN_KEY || 'admin1234';
+
+    // Must be logged in or have valid admin key
+    if (!authUser && (!adminKey || !safeCompare(adminKey, expectedAdminKey))) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Login or Admin key is required to submit logs.' },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
     const { action, details } = body;
 
-    if (!action) {
+    if (!action || typeof action !== 'string') {
       return NextResponse.json({ error: 'Action is required' }, { status: 400 });
     }
 
@@ -89,7 +112,7 @@ export async function POST(request: Request) {
 
     await logEvent({
       userId: authUser?.userId || null,
-      action: action.trim(),
+      action: action.trim().slice(0, 100),
       details,
       ipAddress,
       userAgent,
@@ -97,7 +120,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ message: 'Log recorded successfully' }, { status: 201 });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Failed to record log' }, { status: 500 });
+    console.error('Error recording log:', error);
+    return NextResponse.json({ error: 'Failed to record log.' }, { status: 500 });
   }
 }
 
@@ -107,7 +131,7 @@ export async function OPTIONS() {
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key',
     },
   });
 }

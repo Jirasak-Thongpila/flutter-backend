@@ -21,44 +21,41 @@ export async function GET(request: Request) {
     const endDate = searchParams.get('endDate');
     const category = searchParams.get('category');
 
-    let sql = `SELECT id, user_id, type, amount, category, description, date::text as date, created_at, updated_at
-               FROM transactions
-               WHERE user_id = $1`;
+    let whereClause = `WHERE user_id = $1`;
     const params: any[] = [authUser.userId];
 
     if (type && (type === 'income' || type === 'expense')) {
       params.push(type);
-      sql += ` AND type = $${params.length}`;
+      whereClause += ` AND type = $${params.length}`;
     }
 
     if (startDate) {
       params.push(startDate);
-      sql += ` AND date >= $${params.length}`;
+      whereClause += ` AND date >= $${params.length}`;
     }
 
     if (endDate) {
       params.push(endDate);
-      sql += ` AND date <= $${params.length}`;
+      whereClause += ` AND date <= $${params.length}`;
     }
 
     if (category) {
       params.push(`%${category}%`);
-      sql += ` AND category ILIKE $${params.length}`;
+      whereClause += ` AND category ILIKE $${params.length}`;
     }
 
-    sql += ` ORDER BY date DESC, created_at DESC`;
+    const sql = `SELECT id, user_id, type, amount, category, description, date::text as date, created_at, updated_at
+                 FROM transactions ${whereClause} ORDER BY date DESC, created_at DESC`;
 
-    const result = await query(sql, params);
-
-    // Calculate Summary totals for the user
-    const summaryResult = await query(
-      `SELECT
+    const summarySql = `SELECT
         COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
         COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
-       FROM transactions
-       WHERE user_id = $1`,
-      [authUser.userId]
-    );
+       FROM transactions ${whereClause}`;
+
+    const [result, summaryResult] = await Promise.all([
+      query(sql, params),
+      query(summarySql, params),
+    ]);
 
     const totalIncome = parseFloat(summaryResult.rows[0].total_income);
     const totalExpense = parseFloat(summaryResult.rows[0].total_expense);
