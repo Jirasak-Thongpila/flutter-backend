@@ -1,6 +1,21 @@
 import { NextResponse } from 'next/server';
+import { getAuthUser } from '@/lib/auth';
+import { logEvent } from '@/lib/logger';
 
-export async function POST() {
+export async function POST(request: Request) {
+  const authUser = await getAuthUser(request);
+  if (authUser) {
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+    await logEvent({
+      userId: authUser.userId,
+      action: 'USER_LOGOUT',
+      details: { email: authUser.email },
+      ipAddress,
+      userAgent,
+    });
+  }
+
   const response = NextResponse.json(
     { message: 'Logout successful' },
     { status: 200 }

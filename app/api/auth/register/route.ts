@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
 import { signToken } from '@/lib/auth';
+import { logEvent } from '@/lib/logger';
 
 export async function POST(request: Request) {
   try {
@@ -53,6 +54,18 @@ export async function POST(request: Request) {
     );
 
     const newUser = result.rows[0];
+
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+
+    // Log registration event
+    await logEvent({
+      userId: newUser.id,
+      action: 'USER_REGISTER',
+      details: { email: newUser.email, fname: newUser.fname, lname: newUser.lname },
+      ipAddress,
+      userAgent,
+    });
 
     // Generate JWT token
     const token = signToken({

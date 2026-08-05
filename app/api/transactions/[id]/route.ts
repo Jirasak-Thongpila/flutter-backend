@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { logEvent } from '@/lib/logger';
 
 interface RouteParams {
   params: Promise<{
@@ -73,10 +74,30 @@ export async function PUT(request: Request, { params }: RouteParams) {
       [type, numericAmount, category.trim(), description ? description.trim() : '', transactionDate, id, authUser.userId]
     );
 
+    const updatedTx = result.rows[0];
+
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+
+    await logEvent({
+      userId: authUser.userId,
+      action: 'UPDATE_TRANSACTION',
+      details: {
+        transactionId: updatedTx.id,
+        type: updatedTx.type,
+        amount: updatedTx.amount,
+        category: updatedTx.category,
+        description: updatedTx.description,
+        date: updatedTx.date,
+      },
+      ipAddress,
+      userAgent,
+    });
+
     return NextResponse.json(
       {
         message: 'Transaction updated successfully',
-        transaction: result.rows[0],
+        transaction: updatedTx,
       },
       { status: 200 }
     );
@@ -116,6 +137,17 @@ export async function DELETE(request: Request, { params }: RouteParams) {
         { status: 404 }
       );
     }
+
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+
+    await logEvent({
+      userId: authUser.userId,
+      action: 'DELETE_TRANSACTION',
+      details: { transactionId: id },
+      ipAddress,
+      userAgent,
+    });
 
     return NextResponse.json(
       { message: 'Transaction deleted successfully', id },

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { logEvent } from '@/lib/logger';
 
 /**
  * GET /api/transactions
@@ -129,10 +130,31 @@ export async function POST(request: Request) {
       [authUser.userId, type, numericAmount, category.trim(), description ? description.trim() : '', transactionDate]
     );
 
+    const newTx = result.rows[0];
+
+    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const userAgent = request.headers.get('user-agent') || 'unknown';
+
+    // Log transaction creation
+    await logEvent({
+      userId: authUser.userId,
+      action: 'CREATE_TRANSACTION',
+      details: {
+        transactionId: newTx.id,
+        type: newTx.type,
+        amount: newTx.amount,
+        category: newTx.category,
+        description: newTx.description,
+        date: newTx.date,
+      },
+      ipAddress,
+      userAgent,
+    });
+
     return NextResponse.json(
       {
         message: 'Transaction created successfully',
-        transaction: result.rows[0],
+        transaction: newTx,
       },
       { status: 201 }
     );
