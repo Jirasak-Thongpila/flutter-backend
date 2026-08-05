@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
 import { signToken } from '@/lib/auth';
 import { logEvent } from '@/lib/logger';
+import { getClientInfo, errorResponse } from '@/lib/utils';
 
 export async function POST(request: Request) {
   try {
@@ -55,8 +56,7 @@ export async function POST(request: Request) {
 
     const newUser = result.rows[0];
 
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || 'unknown';
+    const { ipAddress, userAgent } = getClientInfo(request);
 
     // Log registration event
     await logEvent({
@@ -101,24 +101,9 @@ export async function POST(request: Request) {
     });
 
     return response;
-  } catch (error: any) {
-    console.error('Registration error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Internal server error during registration.' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Internal server error during registration.');
   }
-}
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
-  });
 }
 
 export async function GET() {
@@ -130,4 +115,3 @@ export async function GET() {
     { status: 405 }
   );
 }
-

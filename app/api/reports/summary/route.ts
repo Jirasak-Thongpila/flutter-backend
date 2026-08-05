@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { errorResponse } from '@/lib/utils';
 
 export async function GET(request: Request) {
   const authUser = await getAuthUser(request);
@@ -60,22 +61,7 @@ export async function GET(request: Request) {
       },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Report error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to generate report summary' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to generate report summary');
   }
-}
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
-  });
 }

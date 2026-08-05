@@ -3,8 +3,10 @@ import crypto from 'crypto';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { logEvent } from '@/lib/logger';
+import { getClientInfo, errorResponse } from '@/lib/utils';
 
-function safeCompare(a: string, b: string): boolean {
+function safeCompare(a: string, b?: string | null): boolean {
+  if (!b) return false;
   try {
     const bufA = Buffer.from(a);
     const bufB = Buffer.from(b);
@@ -22,11 +24,11 @@ function safeCompare(a: string, b: string): boolean {
 export async function GET(request: Request) {
   try {
     const adminKey = request.headers.get('x-admin-key');
-    const expectedAdminKey = process.env.ADMIN_KEY || 'admin1234';
+    const expectedAdminKey = process.env.ADMIN_KEY;
 
-    if (!adminKey || !safeCompare(adminKey, expectedAdminKey)) {
+    if (!adminKey || !expectedAdminKey || !safeCompare(adminKey, expectedAdminKey)) {
       return NextResponse.json(
-        { error: 'Unauthorized: Admin passcode is required to view system logs.' },
+        { error: 'Unauthorized: Valid Admin passcode is required to view system logs.' },
         { status: 401 }
       );
     }
@@ -73,12 +75,8 @@ export async function GET(request: Request) {
       },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Error fetching logs:', error);
-    return NextResponse.json(
-      { error: 'Internal server error while fetching logs.' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Internal server error while fetching logs.');
   }
 }
 
@@ -90,12 +88,12 @@ export async function POST(request: Request) {
   try {
     const authUser = await getAuthUser(request);
     const adminKey = request.headers.get('x-admin-key');
-    const expectedAdminKey = process.env.ADMIN_KEY || 'admin1234';
+    const expectedAdminKey = process.env.ADMIN_KEY;
 
     // Must be logged in or have valid admin key
     if (!authUser && (!adminKey || !safeCompare(adminKey, expectedAdminKey))) {
       return NextResponse.json(
-        { error: 'Unauthorized: Login or Admin key is required to submit logs.' },
+        { error: 'Unauthorized: Login or valid Admin key is required to submit logs.' },
         { status: 401 }
       );
     }
@@ -107,8 +105,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Action is required' }, { status: 400 });
     }
 
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || 'unknown';
+    const { ipAddress, userAgent } = getClientInfo(request);
 
     await logEvent({
       userId: authUser?.userId || null,
@@ -119,19 +116,7 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ message: 'Log recorded successfully' }, { status: 201 });
-  } catch (error: any) {
-    console.error('Error recording log:', error);
-    return NextResponse.json({ error: 'Failed to record log.' }, { status: 500 });
+  } catch (error) {
+    return errorResponse(error, 'Failed to record log.');
   }
-}
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key',
-    },
-  });
 }

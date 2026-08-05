@@ -29,8 +29,9 @@ export async function GET(request: Request) {
       { user: result.rows[0] },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Fetch session error:', error);
+  } catch (error) {
+    console.error('[API Error /api/auth/me]', error);
+    // Fallback to JWT payload user if DB query fails
     return NextResponse.json(
       { user: authUser },
       { status: 200 }

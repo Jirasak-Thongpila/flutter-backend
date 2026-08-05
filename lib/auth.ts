@@ -1,11 +1,13 @@
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  throw new Error('FATAL: JWT_SECRET environment variable is required in production.');
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (!JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable is missing. Please set JWT_SECRET in your environment.');
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key-only-change-in-prod';
+const SECRET_KEY: string = JWT_SECRET;
 
 export interface TokenPayload {
   userId: string;
@@ -18,7 +20,7 @@ export interface TokenPayload {
  * Generates a JWT token for the user payload.
  */
 export function signToken(payload: TokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(payload, SECRET_KEY, { expiresIn: '7d' });
 }
 
 /**
@@ -26,7 +28,7 @@ export function signToken(payload: TokenPayload): string {
  */
 export function verifyToken(token: string): TokenPayload | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as TokenPayload;
+    return jwt.verify(token, SECRET_KEY) as unknown as TokenPayload;
   } catch (error) {
     return null;
   }
@@ -59,5 +61,3 @@ export async function getAuthUser(req?: Request): Promise<TokenPayload | null> {
 
   return null;
 }
-
-

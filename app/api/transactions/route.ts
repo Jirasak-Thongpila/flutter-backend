@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { logEvent } from '@/lib/logger';
+import { getClientInfo, validateTransactionPayload, errorResponse } from '@/lib/utils';
 
 /**
  * GET /api/transactions
@@ -72,12 +73,8 @@ export async function GET(request: Request) {
       },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Error fetching transactions:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to fetch transactions' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to fetch transactions');
   }
 }
 
@@ -93,44 +90,26 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { type, amount, category, description, date } = body;
+    const validation = validateTransactionPayload(body);
 
-    // Validation
-    if (!type || !['income', 'expense'].includes(type)) {
+    if (!validation.valid || !validation.data) {
       return NextResponse.json(
-        { error: "Invalid or missing transaction type. Must be 'income' or 'expense'." },
+        { error: validation.error || 'Invalid payload' },
         { status: 400 }
       );
     }
 
-    const numericAmount = parseFloat(amount);
-    if (isNaN(numericAmount) || numericAmount <= 0) {
-      return NextResponse.json(
-        { error: 'Amount must be a positive number.' },
-        { status: 400 }
-      );
-    }
-
-    if (!category || !category.trim()) {
-      return NextResponse.json(
-        { error: 'Category is required.' },
-        { status: 400 }
-      );
-    }
-
-    const transactionDate = date && !isNaN(Date.parse(date)) ? date : new Date().toISOString().split('T')[0];
+    const { type, amount, category, description, date } = validation.data;
 
     const result = await query(
       `INSERT INTO transactions (user_id, type, amount, category, description, date)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, user_id, type, amount, category, description, date::text as date, created_at`,
-      [authUser.userId, type, numericAmount, category.trim(), description ? description.trim() : '', transactionDate]
+      [authUser.userId, type, amount, category, description, date]
     );
 
     const newTx = result.rows[0];
-
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || 'unknown';
+    const { ipAddress, userAgent } = getClientInfo(request);
 
     // Log transaction creation
     await logEvent({
@@ -155,23 +134,7 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    console.error('Error creating transaction:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to create transaction' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to create transaction');
   }
 }
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
-  });
-}
-
