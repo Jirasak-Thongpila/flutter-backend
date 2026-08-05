@@ -10,6 +10,16 @@ import { logEvent } from '@/lib/logger';
  */
 export async function GET(request: Request) {
   try {
+    const adminKey = request.headers.get('x-admin-key');
+    const expectedAdminKey = process.env.ADMIN_KEY || 'admin1234';
+
+    if (!adminKey || adminKey !== expectedAdminKey) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Admin passcode is required to view system logs.' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const limit = parseInt(searchParams.get('limit') || '50', 10);
     const action = searchParams.get('action');

@@ -17,36 +17,78 @@ interface AuditLog {
 
 export default function LogsDashboardPage() {
   const [mounted, setMounted] = useState(false);
+  const [adminKey, setAdminKey] = useState('');
+  const [inputKey, setInputKey] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
   const [logs, setLogs] = useState<AuditLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [filterAction, setFilterAction] = useState('');
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   useEffect(() => {
     setMounted(true);
+    const savedKey = sessionStorage.getItem('admin_logs_key');
+    if (savedKey) {
+      setAdminKey(savedKey);
+      verifyAndFetchLogs(savedKey, '');
+    }
   }, []);
 
-  const fetchLogs = async () => {
+  const verifyAndFetchLogs = async (keyToUse: string, actionFilter: string) => {
     setLoading(true);
+    setAuthError('');
     try {
-      const url = filterAction ? `/api/logs?action=${encodeURIComponent(filterAction)}` : '/api/logs';
-      const res = await fetch(url);
+      const url = actionFilter ? `/api/logs?action=${encodeURIComponent(actionFilter)}` : '/api/logs';
+      const res = await fetch(url, {
+        headers: {
+          'x-admin-key': keyToUse,
+        },
+      });
+
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        setAuthError('Incorrect Admin Passcode. Access Denied.');
+        sessionStorage.removeItem('admin_logs_key');
+        return;
+      }
+
       const data = await res.json();
-      if (data.logs) {
+      if (res.ok && data.logs) {
+        setIsAuthenticated(true);
+        setAdminKey(keyToUse);
+        sessionStorage.setItem('admin_logs_key', keyToUse);
         setLogs(data.logs);
+      } else {
+        setAuthError(data.error || 'Failed to fetch audit logs.');
       }
     } catch (error) {
       console.error('Failed to load logs:', error);
+      setAuthError('Connection error to log server.');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputKey.trim()) return;
+    verifyAndFetchLogs(inputKey.trim(), filterAction);
+  };
+
+  const handleAdminLogout = () => {
+    setIsAuthenticated(false);
+    setAdminKey('');
+    setInputKey('');
+    sessionStorage.removeItem('admin_logs_key');
+  };
+
   useEffect(() => {
-    if (mounted) {
-      fetchLogs();
+    if (mounted && isAuthenticated && adminKey) {
+      verifyAndFetchLogs(adminKey, filterAction);
     }
-  }, [filterAction, mounted]);
+  }, [filterAction]);
 
   const getBadgeClass = (action: string) => {
     const act = action.toUpperCase();
@@ -62,21 +104,54 @@ export default function LogsDashboardPage() {
     return (
       <div style={styles.container}>
         <style>{cssStyles}</style>
-
         <header style={styles.header}>
           <div>
             <h1 style={styles.title}>📜 Audit & System Logs</h1>
-            <p style={styles.subtitle}>Real-time API activity, user events, and security logs dashboard</p>
+            <p style={styles.subtitle}>Admin Access Verification</p>
           </div>
         </header>
-
         <div style={styles.card}>
-          <div style={styles.emptyState}>Loading logs dashboard...</div>
+          <div style={styles.emptyState}>Loading admin dashboard...</div>
         </div>
       </div>
     );
   }
 
+  // Admin Passcode Lock Screen
+  if (!isAuthenticated) {
+    return (
+      <div style={styles.authContainer}>
+        <style>{cssStyles}</style>
+        <div style={styles.authCard}>
+          <div style={styles.lockIcon}>🔒</div>
+          <h2 style={styles.authTitle}>Admin Access Required</h2>
+          <p style={styles.authSubtitle}>Please enter the Admin Passcode to view System Audit Logs.</p>
+
+          <form onSubmit={handleAdminLogin}>
+            <input
+              type="password"
+              placeholder="Enter Admin Passcode..."
+              value={inputKey}
+              onChange={(e) => setInputKey(e.target.value)}
+              style={styles.authInput}
+              autoFocus
+            />
+
+            {authError && <div style={styles.errorMessage}>{authError}</div>}
+
+            <button type="submit" style={styles.authButton} disabled={loading}>
+              {loading ? 'Verifying...' : 'Unlock Logs Dashboard 🔓'}
+            </button>
+          </form>
+          <div style={styles.passcodeHint}>
+            Default key in development: <code>admin1234</code> (set <code>ADMIN_KEY</code> in .env)
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Authenticated Admin Dashboard
   return (
     <div style={styles.container}>
       <style>{cssStyles}</style>
@@ -87,9 +162,14 @@ export default function LogsDashboardPage() {
           <h1 style={styles.title}>📜 Audit & System Logs</h1>
           <p style={styles.subtitle}>Real-time API activity, user events, and security logs dashboard</p>
         </div>
-        <button onClick={fetchLogs} style={styles.refreshBtn} disabled={loading}>
-          {loading ? 'Refreshing...' : '🔄 Refresh Logs'}
-        </button>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <button onClick={() => verifyAndFetchLogs(adminKey, filterAction)} style={styles.refreshBtn} disabled={loading}>
+            {loading ? 'Refreshing...' : '🔄 Refresh Logs'}
+          </button>
+          <button onClick={handleAdminLogout} style={styles.logoutBtn}>
+            🔒 Lock Admin
+          </button>
+        </div>
       </header>
 
       {/* Filter Toolbar */}
@@ -114,7 +194,7 @@ export default function LogsDashboardPage() {
           <div style={styles.emptyState}>Loading event logs...</div>
         ) : logs.length === 0 ? (
           <div style={styles.emptyState}>
-            No logs found. Run `schema.sql` on Neon DB if table `audit_logs` is not created yet.
+            No logs found for this filter. Run <code>schema.sql</code> on Neon DB if table <code>audit_logs</code> is not created yet.
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -189,6 +269,79 @@ export default function LogsDashboardPage() {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  authContainer: {
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: '100vh',
+    backgroundColor: '#0d1117',
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    color: '#c9d1d9',
+    padding: '20px',
+  },
+  authCard: {
+    backgroundColor: '#161b22',
+    border: '1px solid #30363d',
+    borderRadius: '12px',
+    padding: '36px',
+    maxWidth: '400px',
+    width: '100%',
+    textAlign: 'center',
+    boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
+  },
+  lockIcon: {
+    fontSize: '44px',
+    marginBottom: '12px',
+  },
+  authTitle: {
+    margin: '0 0 8px 0',
+    color: '#f0f6fc',
+    fontSize: '22px',
+    fontWeight: 700,
+  },
+  authSubtitle: {
+    margin: '0 0 24px 0',
+    color: '#8b949e',
+    fontSize: '14px',
+    lineHeight: 1.4,
+  },
+  authInput: {
+    width: '100%',
+    padding: '12px 14px',
+    backgroundColor: '#0d1117',
+    border: '1px solid #30363d',
+    borderRadius: '6px',
+    color: '#f0f6fc',
+    fontSize: '15px',
+    boxSizing: 'border-box',
+    marginBottom: '16px',
+    outline: 'none',
+  },
+  authButton: {
+    width: '100%',
+    padding: '12px',
+    backgroundColor: '#238636',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '6px',
+    fontSize: '15px',
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  errorMessage: {
+    color: '#f85149',
+    backgroundColor: 'rgba(248,81,73,0.1)',
+    border: '1px solid rgba(248,81,73,0.3)',
+    borderRadius: '6px',
+    padding: '10px',
+    fontSize: '13px',
+    marginBottom: '16px',
+  },
+  passcodeHint: {
+    marginTop: '20px',
+    fontSize: '12px',
+    color: '#6e7681',
+  },
   container: {
     maxWidth: '1200px',
     margin: '0 auto',
@@ -221,11 +374,21 @@ const styles: Record<string, React.CSSProperties> = {
     backgroundColor: '#238636',
     color: '#ffffff',
     border: 'none',
-    padding: '10px 18px',
+    padding: '10px 16px',
     borderRadius: '6px',
     cursor: 'pointer',
     fontWeight: 600,
-    fontSize: '14px',
+    fontSize: '13px',
+  },
+  logoutBtn: {
+    backgroundColor: '#21262d',
+    color: '#f85149',
+    border: '1px solid #30363d',
+    padding: '10px 16px',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    fontWeight: 600,
+    fontSize: '13px',
   },
   toolbar: {
     display: 'flex',
@@ -246,6 +409,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#f0f6fc',
     fontSize: '14px',
     outline: 'none',
+    boxSizing: 'border-box',
   },
   stats: {
     fontSize: '14px',
