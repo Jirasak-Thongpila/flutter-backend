@@ -611,43 +611,42 @@ dependencies:
 ```dart
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import '../models/user_model.dart';
-import '../models/transaction_model.dart';
-import '../models/summary_model.dart';
 
+/// Service สำหรับเชื่อมต่อ REST API ของ Daily Accounting Backend
 class ApiService {
-  // สำหรับ Android Emulator ให้ใช้ http://10.0.2.2:3000/api
-  // สำหรับ iOS Simulator / Web ให้ใช้ http://localhost:3000/api
-  // สำหรับ เครื่องจริง / Production ให้ใช้:
-  static const String baseUrl = 'https://flutter-backend-iota.vercel.app/api';
+  // Base URL (สามารถกำหนดผ่าน --dart-define=API_BASE_URL=... ได้)
+  // - Production: https://flutter-backend-iota.vercel.app/api
+  // - Android Emulator: http://10.0.2.2:3000/api
+  // - iOS Simulator / Web: http://localhost:3000/api
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://flutter-backend-iota.vercel.app/api',
+  );
 
+  /// Helper สำหรับสร้าง HTTP Header พร้อม Bearer Token (ถ้ามี)
   static Map<String, String> _headers([String? token]) {
-    final headers = {
+    return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
-    }
-    return headers;
   }
 
+  /// Helper ดึงข้อความ Error จาก Server Response
   static String _parseErrorMessage(http.Response response) {
+    if (response.statusCode == 401) return 'Unauthorized: Token หมดอายุหรือไม่มีสิทธิ์เข้าถึง';
     try {
       final data = jsonDecode(response.body);
-      if (data is Map) {
-        if (data.containsKey('error') && data['error'] != null) {
-          return data['error'].toString();
-        }
-        if (data.containsKey('message') && data['message'] != null) {
-          return data['message'].toString();
-        }
-      }
+      if (data is Map && data['error'] != null) return data['error'].toString();
     } catch (_) {}
-    return 'Server error (HTTP ${response.statusCode})';
+    return 'เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (${response.statusCode})';
   }
 
-  // 1. สมัครสมาชิก (Register)
+  // ---------------------------------------------------------------------------
+  // 1. Authentication Endpoints
+  // ---------------------------------------------------------------------------
+
+  /// Register new user (`POST /api/auth/register`)
   static Future<Map<String, dynamic>> register({
     required String fname,
     required String lname,
@@ -676,7 +675,7 @@ class ApiService {
     }
   }
 
-  // 2. เข้าสู่ระบบ (Login)
+  /// Login user (`POST /api/auth/login`)
   static Future<Map<String, dynamic>> login({
     required String email,
     required String password,
@@ -701,7 +700,7 @@ class ApiService {
     }
   }
 
-  // 3. ดึงข้อมูลโปรไฟล์ผู้ใช้ (Get Profile)
+  /// Get authenticated user profile (`GET /api/auth/me`)
   static Future<UserModel> getMe(String token) async {
     final response = await http.get(
       Uri.parse('$baseUrl/auth/me'),
@@ -716,7 +715,7 @@ class ApiService {
     }
   }
 
-  // 4. ออกจากระบบ - เพิกถอน Token ฝั่งเซิร์ฟเวอร์ (Logout)
+  /// Server-side Logout & Token Revocation (`POST /api/auth/logout`)
   static Future<bool> logout(String token) async {
     final response = await http.post(
       Uri.parse('$baseUrl/auth/logout'),
@@ -730,7 +729,11 @@ class ApiService {
     }
   }
 
-  // 5. ดึงหมวดหมู่มาตรฐาน (Get Categories)
+  // ---------------------------------------------------------------------------
+  // 2. Categories & Analytics Endpoints
+  // ---------------------------------------------------------------------------
+
+  /// Get predefined standard categories (`GET /api/categories`)
   static Future<Map<String, List<CategoryModel>>> getCategories() async {
     final response = await http.get(
       Uri.parse('$baseUrl/categories'),
@@ -751,7 +754,42 @@ class ApiService {
     }
   }
 
-  // 6. ดึงรายการธุรกรรม (Get Transactions)
+  /// Get monthly summary and category breakdown (`GET /api/reports/summary`)
+  static Future<Map<String, dynamic>> getReportsSummary({
+    required String token,
+    String? month, // Format: YYYY-MM or null/empty for all-time
+  }) async {
+    final queryParams = <String, String>{};
+    if (month != null && month.isNotEmpty) {
+      queryParams['month'] = month;
+    }
+
+    final uri = Uri.parse('$baseUrl/reports/summary').replace(
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+    );
+
+    final response = await http.get(uri, headers: _headers(token));
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      final List breakdownJson = data['categoryBreakdown'] ?? [];
+
+      return {
+        'month': data['month'] ?? month ?? 'all',
+        'summary': SummaryModel.fromJson(data['summary'] ?? {}),
+        'categoryBreakdown': breakdownJson.map((e) => CategoryBreakdownModel.fromJson(e)).toList(),
+      };
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Transactions CRUD Endpoints
+  // ---------------------------------------------------------------------------
+
+  /// Get list of transactions and summary (`GET /api/transactions`)
+  /// Supports optional filters: type, startDate, endDate, category, page, limit
   static Future<Map<String, dynamic>> getTransactions({
     required String token,
     String? type,
@@ -789,7 +827,7 @@ class ApiService {
     }
   }
 
-  // 7. เพิ่มรายการใหม่ (Create Transaction)
+  /// Create new transaction (`POST /api/transactions`)
   static Future<TransactionModel> createTransaction({
     required String token,
     required String type,
@@ -818,7 +856,7 @@ class ApiService {
     }
   }
 
-  // 8. แก้ไขรายการ (Update Transaction)
+  /// Update existing transaction (`PUT /api/transactions/:id`)
   static Future<TransactionModel> updateTransaction({
     required String token,
     required String id,
@@ -848,7 +886,7 @@ class ApiService {
     }
   }
 
-  // 9. ลบรายการ (Delete Transaction)
+  /// Delete transaction (`DELETE /api/transactions/:id`)
   static Future<bool> deleteTransaction({
     required String token,
     required String id,
@@ -860,36 +898,6 @@ class ApiService {
 
     if (response.statusCode == 200) {
       return true;
-    } else {
-      throw Exception(_parseErrorMessage(response));
-    }
-  }
-
-  // 10. ดึงรายงานสรุปและสัดส่วนหมวดหมู่ (Get Reports Summary)
-  static Future<Map<String, dynamic>> getReportsSummary({
-    required String token,
-    String? month, // YYYY-MM หรือ null เพื่อดึงสรุปทั้งหมด
-  }) async {
-    final queryParams = <String, String>{};
-    if (month != null && month.isNotEmpty) {
-      queryParams['month'] = month;
-    }
-
-    final uri = Uri.parse('$baseUrl/reports/summary').replace(
-      queryParameters: queryParams.isNotEmpty ? queryParams : null,
-    );
-
-    final response = await http.get(uri, headers: _headers(token));
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      final List breakdownJson = data['categoryBreakdown'] ?? [];
-
-      return {
-        'month': data['month'] ?? month ?? 'all',
-        'summary': SummaryModel.fromJson(data['summary'] ?? {}),
-        'categoryBreakdown': breakdownJson.map((e) => CategoryBreakdownModel.fromJson(e)).toList(),
-      };
     } else {
       throw Exception(_parseErrorMessage(response));
     }
