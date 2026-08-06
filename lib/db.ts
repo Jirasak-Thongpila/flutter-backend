@@ -12,7 +12,7 @@ function getSql(): ReturnType<typeof neon> {
   return sqlClient;
 }
 
-export async function query(text: string, params?: any[]) {
+export async function query<T = any>(text: string, params?: any[]): Promise<{ rows: T[] }> {
   const rows = await getSql()(text, params || []);
-  return { rows: rows as any[] };
+  return { rows: rows as T[] };
 }

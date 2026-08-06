@@ -118,9 +118,14 @@ export async function POST(request: Request) {
     }
 
     // Cap and normalize details to keep audit_logs rows bounded
-    let safeDetails: string | null = null;
+    let safeDetails: any = null;
     if (details !== undefined && details !== null) {
-      safeDetails = JSON.stringify(details).slice(0, 2000);
+      const str = typeof details === 'string' ? details : JSON.stringify(details);
+      if (str.length > 2000) {
+        safeDetails = { truncated: true, message: 'Details payload exceeded maximum size', snippet: str.slice(0, 500) };
+      } else {
+        safeDetails = details;
+      }
     }
 
     const { ipAddress, userAgent } = getClientInfo(request);

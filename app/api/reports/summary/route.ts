@@ -16,9 +16,19 @@ export async function GET(request: Request) {
     let dateFilter = '';
     const params: any[] = [authUser.userId];
 
-    if (month) {
-      params.push(month);
-      dateFilter = ` AND TO_CHAR(date, 'YYYY-MM') = $2`;
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      const [yearStr, monthStr] = month.split('-');
+      const y = parseInt(yearStr, 10);
+      const m = parseInt(monthStr, 10);
+      if (m >= 1 && m <= 12) {
+        const start = `${yearStr}-${monthStr.padStart(2, '0')}-01`;
+        const nextY = m === 12 ? y + 1 : y;
+        const nextM = m === 12 ? 1 : m + 1;
+        const end = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+
+        params.push(start, end);
+        dateFilter = ` AND date >= $2 AND date < $3`;
+      }
     }
 
     // Category breakdown totals

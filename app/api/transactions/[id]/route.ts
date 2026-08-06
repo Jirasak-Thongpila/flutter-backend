@@ -26,19 +26,6 @@ export async function PUT(request: Request, { params }: RouteParams) {
   }
 
   try {
-    // Check if transaction exists and belongs to user
-    const checkResult = await query(
-      'SELECT id FROM transactions WHERE id = $1 AND user_id = $2',
-      [id, authUser.userId]
-    );
-
-    if (checkResult.rows.length === 0) {
-      return NextResponse.json(
-        { error: 'Transaction not found or access denied.' },
-        { status: 404 }
-      );
-    }
-
     const body = await request.json();
     const validation = validateTransactionPayload(body);
 
@@ -58,6 +45,13 @@ export async function PUT(request: Request, { params }: RouteParams) {
        RETURNING id, user_id, type, amount, category, description, date::text as date, updated_at`,
       [type, amount, category, description, date, id, authUser.userId]
     );
+
+    if (result.rows.length === 0) {
+      return NextResponse.json(
+        { error: 'Transaction not found or access denied.' },
+        { status: 404 }
+      );
+    }
 
     const updatedTx = result.rows[0];
     const { ipAddress, userAgent } = getClientInfo(request);

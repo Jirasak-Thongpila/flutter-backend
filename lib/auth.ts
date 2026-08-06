@@ -42,13 +42,18 @@ export function verifyToken(token: string): TokenPayload | null {
  */
 async function tokenVersionValid(payload: TokenPayload): Promise<boolean> {
   try {
-    const result = await query('SELECT token_version FROM users WHERE id = $1', [payload.userId]);
+    const result = await query<{ token_version?: number | null }>('SELECT token_version FROM users WHERE id = $1', [payload.userId]);
     if (result.rows.length === 0) return false;
     const dbVersion = result.rows[0].token_version;
     if (dbVersion === null || dbVersion === undefined) return true; // column missing -> allow
     return Number(dbVersion) === (payload.version || 0);
-  } catch (error) {
-    return true;
+  } catch (error: any) {
+    const errMsg = String(error?.message || '').toLowerCase();
+    if (errMsg.includes('column') && errMsg.includes('token_version')) {
+      return true;
+    }
+    console.warn('[Auth Warning] Database error during token version check:', error);
+    return false;
   }
 }
 
