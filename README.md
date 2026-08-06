@@ -611,104 +611,288 @@ dependencies:
 ```dart
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../models/user_model.dart';
+import '../models/transaction_model.dart';
+import '../models/summary_model.dart';
 
 class ApiService {
-  // สำหรับ Android Emulator ให้ใช้ http://10.0.2.2:3000
-  // สำหรับ iOS Simulator / Web ให้ใช้ http://localhost:3000
-  // สำหรับ เครื่องจริง / เพื่อนๆ ให้ใช้ Production:
+  // สำหรับ Android Emulator ให้ใช้ http://10.0.2.2:3000/api
+  // สำหรับ iOS Simulator / Web ให้ใช้ http://localhost:3000/api
+  // สำหรับ เครื่องจริง / Production ให้ใช้:
   static const String baseUrl = 'https://flutter-backend-iota.vercel.app/api';
-  static const storage = FlutterSecureStorage();
 
-  // 1. เข้าสู่ระบบ (Login)
-  static Future<Map<String, dynamic>> login(String email, String password) async {
+  static Map<String, String> _headers([String? token]) {
+    final headers = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
+  }
+
+  static String _parseErrorMessage(http.Response response) {
+    try {
+      final data = jsonDecode(response.body);
+      if (data is Map) {
+        if (data.containsKey('error') && data['error'] != null) {
+          return data['error'].toString();
+        }
+        if (data.containsKey('message') && data['message'] != null) {
+          return data['message'].toString();
+        }
+      }
+    } catch (_) {}
+    return 'Server error (HTTP ${response.statusCode})';
+  }
+
+  // 1. สมัครสมาชิก (Register)
+  static Future<Map<String, dynamic>> register({
+    required String fname,
+    required String lname,
+    required String email,
+    required String password,
+  }) async {
     final response = await http.post(
-      Uri.parse('$baseUrl/auth/login'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
+      Uri.parse('$baseUrl/auth/register'),
+      headers: _headers(),
+      body: jsonEncode({
+        'fname': fname,
+        'lname': lname,
+        'email': email,
+        'password': password,
+      }),
     );
 
-    final data = jsonDecode(response.body);
-
-    if (response.statusCode == 200) {
-      await storage.write(key: 'jwt_token', value: data['token']);
-      return {'success': true, 'user': data['user']};
+    if (response.statusCode == 201 || response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return {
+        'token': data['token'],
+        'user': UserModel.fromJson(data['user']),
+      };
     } else {
-      return {'success': false, 'error': data['error'] ?? 'Login failed'};
+      throw Exception(_parseErrorMessage(response));
     }
   }
 
-  // 2. ดึงรายการบัญชีและสรุปยอด (Get Transactions)
-  static Future<Map<String, dynamic>?> getTransactions({
+  // 2. เข้าสู่ระบบ (Login)
+  static Future<Map<String, dynamic>> login({
+    required String email,
+    required String password,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/login'),
+      headers: _headers(),
+      body: jsonEncode({
+        'email': email,
+        'password': password,
+      }),
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return {
+        'token': data['token'],
+        'user': UserModel.fromJson(data['user']),
+      };
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // 3. ดึงข้อมูลโปรไฟล์ผู้ใช้ (Get Profile)
+  static Future<UserModel> getMe(String token) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/auth/me'),
+      headers: _headers(token),
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return UserModel.fromJson(data['user']);
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // 4. ออกจากระบบ - เพิกถอน Token ฝั่งเซิร์ฟเวอร์ (Logout)
+  static Future<bool> logout(String token) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/logout'),
+      headers: _headers(token),
+    );
+
+    if (response.statusCode == 200) {
+      return true;
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // 5. ดึงหมวดหมู่มาตรฐาน (Get Categories)
+  static Future<Map<String, List<CategoryModel>>> getCategories() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/categories'),
+      headers: _headers(),
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      final List incomeJson = data['income'] ?? [];
+      final List expenseJson = data['expense'] ?? [];
+
+      return {
+        'income': incomeJson.map((e) => CategoryModel.fromJson(e)).toList(),
+        'expense': expenseJson.map((e) => CategoryModel.fromJson(e)).toList(),
+      };
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // 6. ดึงรายการธุรกรรม (Get Transactions)
+  static Future<Map<String, dynamic>> getTransactions({
+    required String token,
     String? type,
     String? startDate,
     String? endDate,
     String? category,
+    int? page,
+    int? limit,
   }) async {
-    String? token = await storage.read(key: 'jwt_token');
-    if (token == null) return null;
+    final queryParams = <String, String>{};
+    if (type != null && type.isNotEmpty) queryParams['type'] = type;
+    if (startDate != null && startDate.isNotEmpty) queryParams['startDate'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) queryParams['endDate'] = endDate;
+    if (category != null && category.isNotEmpty) queryParams['category'] = category;
+    if (page != null && page > 0) queryParams['page'] = page.toString();
+    if (limit != null && limit > 0) queryParams['limit'] = limit.toString();
 
-    Map<String, String> queryParams = {};
-    if (type != null) queryParams['type'] = type;
-    if (startDate != null) queryParams['startDate'] = startDate;
-    if (endDate != null) queryParams['endDate'] = endDate;
-    if (category != null) queryParams['category'] = category;
-
-    final uri = Uri.parse('$baseUrl/transactions').replace(queryParameters: queryParams);
-
-    final response = await http.get(
-      uri,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
+    final uri = Uri.parse('$baseUrl/transactions').replace(
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
     );
 
+    final response = await http.get(uri, headers: _headers(token));
+
     if (response.statusCode == 200) {
-      return jsonDecode(response.body);
+      final data = jsonDecode(response.body);
+      final List listJson = data['transactions'] ?? [];
+
+      return {
+        'summary': SummaryModel.fromJson(data['summary'] ?? {}),
+        'pagination': data['pagination'],
+        'transactions': listJson.map((e) => TransactionModel.fromJson(e)).toList(),
+      };
+    } else {
+      throw Exception(_parseErrorMessage(response));
     }
-    return null;
   }
 
-  // 3. เพิ่มรายการใหม่ (Create Transaction)
-  static Future<bool> createTransaction({
+  // 7. เพิ่มรายการใหม่ (Create Transaction)
+  static Future<TransactionModel> createTransaction({
+    required String token,
     required String type,
     required double amount,
     required String category,
-    required String description,
-    required String date,
+    String? description,
+    String? date,
   }) async {
-    String? token = await storage.read(key: 'jwt_token');
-    if (token == null) return false;
-
     final response = await http.post(
       Uri.parse('$baseUrl/transactions'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
+      headers: _headers(token),
       body: jsonEncode({
         'type': type,
         'amount': amount,
         'category': category,
-        'description': description,
-        'date': date,
+        'description': description ?? '',
+        if (date != null && date.isNotEmpty) 'date': date,
       }),
     );
 
-    return response.statusCode == 201;
+    if (response.statusCode == 201 || response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return TransactionModel.fromJson(data['transaction']);
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
   }
 
-  // 4. ออกจากระบบ (Logout) - เพิกถอน Token ฝั่งเซิร์ฟเวอร์ + ลบ Token ในเครื่อง
-  static Future<void> logout() async {
-    final token = await storage.read(key: 'jwt_token');
-    if (token != null) {
-      await http.post(
-        Uri.parse('$baseUrl/auth/logout'),
-        headers: {'Authorization': 'Bearer $token'},
-      );
+  // 8. แก้ไขรายการ (Update Transaction)
+  static Future<TransactionModel> updateTransaction({
+    required String token,
+    required String id,
+    required String type,
+    required double amount,
+    required String category,
+    String? description,
+    String? date,
+  }) async {
+    final response = await http.put(
+      Uri.parse('$baseUrl/transactions/$id'),
+      headers: _headers(token),
+      body: jsonEncode({
+        'type': type,
+        'amount': amount,
+        'category': category,
+        'description': description ?? '',
+        if (date != null && date.isNotEmpty) 'date': date,
+      }),
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return TransactionModel.fromJson(data['transaction']);
+    } else {
+      throw Exception(_parseErrorMessage(response));
     }
-    await storage.delete(key: 'jwt_token');
+  }
+
+  // 9. ลบรายการ (Delete Transaction)
+  static Future<bool> deleteTransaction({
+    required String token,
+    required String id,
+  }) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/transactions/$id'),
+      headers: _headers(token),
+    );
+
+    if (response.statusCode == 200) {
+      return true;
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
+  }
+
+  // 10. ดึงรายงานสรุปและสัดส่วนหมวดหมู่ (Get Reports Summary)
+  static Future<Map<String, dynamic>> getReportsSummary({
+    required String token,
+    String? month, // YYYY-MM หรือ null เพื่อดึงสรุปทั้งหมด
+  }) async {
+    final queryParams = <String, String>{};
+    if (month != null && month.isNotEmpty) {
+      queryParams['month'] = month;
+    }
+
+    final uri = Uri.parse('$baseUrl/reports/summary').replace(
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+    );
+
+    final response = await http.get(uri, headers: _headers(token));
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      final List breakdownJson = data['categoryBreakdown'] ?? [];
+
+      return {
+        'month': data['month'] ?? month ?? 'all',
+        'summary': SummaryModel.fromJson(data['summary'] ?? {}),
+        'categoryBreakdown': breakdownJson.map((e) => CategoryBreakdownModel.fromJson(e)).toList(),
+      };
+    } else {
+      throw Exception(_parseErrorMessage(response));
+    }
   }
 }
 ```
