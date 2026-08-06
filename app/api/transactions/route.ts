@@ -45,22 +45,24 @@ export async function GET(request: Request) {
       whereClause += ` AND category ILIKE $${params.length}`;
     }
 
-    const sql = `SELECT id, user_id, type, amount, category, description, date::text as date, created_at, updated_at
-                 FROM transactions ${whereClause} ORDER BY date DESC, created_at DESC`;
-
-    const summarySql = `SELECT
+    const combinedSql = `
+      WITH filtered AS (
+        SELECT id, user_id, type, amount, category, description, date::text as date, created_at, updated_at
+        FROM transactions ${whereClause}
+      )
+      SELECT
         COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
-        COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
-       FROM transactions ${whereClause}`;
+        COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense,
+        COALESCE(json_agg(f ORDER BY f.date DESC, f.created_at DESC) FILTER (WHERE f.id IS NOT NULL), '[]'::json) AS transactions
+      FROM filtered f;
+    `;
 
-    const [result, summaryResult] = await Promise.all([
-      query(sql, params),
-      query(summarySql, params),
-    ]);
-
-    const totalIncome = parseFloat(summaryResult.rows[0].total_income);
-    const totalExpense = parseFloat(summaryResult.rows[0].total_expense);
+    const result = await query(combinedSql, params);
+    const row = result.rows[0] || {};
+    const totalIncome = parseFloat(row.total_income || 0);
+    const totalExpense = parseFloat(row.total_expense || 0);
     const balance = totalIncome - totalExpense;
+    const transactions = row.transactions || [];
 
     return NextResponse.json(
       {
@@ -69,7 +71,7 @@ export async function GET(request: Request) {
           totalExpense,
           balance,
         },
-        transactions: result.rows,
+        transactions,
       },
       { status: 200 }
     );
