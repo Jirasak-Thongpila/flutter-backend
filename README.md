@@ -26,9 +26,11 @@
 ## ✨ คุณสมบัติเด่น (Features)
 
 - **JWT Authentication**: ยืนยันตัวตนผ่าน Bearer Token Header (`Authorization: Bearer <token>`) และรองรับ HTTP-Only Cookie
-- **Rate Limiting & Security**: ระบบจำกัดจำนวน Request สำหรับ Auth Endpoints (ป้องกัน Brute Force) และจัดการ CORS แบบไดนามิก
+- **Token Revocation on Logout**: Token ทั้งหมดถูกเพิกถอนทันทีเมื่อออกจากระบบ (`token_version` ตรวจสอบกับฐานข้อมูล) — token เก่าใช้ต่อไม่ได้
+- **Rate Limiting & Security**: จำกัด Request สำหรับ Auth Endpoints (ป้องกัน Brute Force) ด้วย Upstash Redis (fallback เป็น in-memory ใน dev) และจัดการ CORS แบบไดนามิก
 - **Complete Transactions CRUD**: เพิ่ม, ดึงรายการ, แก้ไข และลบรายการรายรับ-รายจ่าย พร้อมคำนวณยอดรวมคงเหลืออัตโนมัติ
 - **Multi-criteria Filtering**: คัดกรองข้อมูลตามประเภท (`income` / `expense`), หมวดหมู่, หรือช่วงวันที่ (`startDate` - `endDate`)
+- **Pagination**: ดึงรายการแบบแบ่งหน้า ผ่าน query `page` และ `limit` (สูงสุด 200 ต่อหน้า)
 - **Monthly Analytics**: รายงานสรุปภาพรวมการเงินและคำนวณสัดส่วนรายจ่ายแยกตามหมวดหมู่ประจำเดือน
 
 ---
@@ -50,6 +52,7 @@
 backend/
 ├── app/
 │   ├── route.ts                         # GET / (API Status & Endpoint Overview)
+│   ├── logs/page.tsx                    # Admin Dashboard ดู Audit Logs (ต้องใช้ Admin Key)
 │   └── api/
 │       ├── auth/
 │       │   ├── login/route.ts           # POST /api/auth/login
@@ -60,15 +63,20 @@ backend/
 │       │   ├── route.ts                 # GET, POST /api/transactions
 │       │   └── [id]/route.ts            # PUT, DELETE /api/transactions/:id
 │       ├── categories/
-│       │   └── route.ts                 # GET /api/categories
+│       │   └── route.ts                 # GET /api/categories (prerendered static)
+│       ├── logs/
+│       │   └── route.ts                 # GET, POST /api/logs (Audit Logs, ต้องใช้ Admin Key)
 │       └── reports/
 │           └── summary/route.ts         # GET /api/reports/summary
 ├── lib/
-│   ├── auth.ts                          # ช่วยสร้างและตรวจสอบ JWT Token
-│   ├── db.ts                            # การเชื่อมต่อ Neon Postgres Pool
-│   └── utils.ts                         # Helper functions สำหรับ CORS, IP extraction & error handling
-├── proxy.ts                             # Centralized CORS & Rate Limiting Proxy Middleware
+│   ├── auth.ts                          # สร้าง/ตรวจสอบ JWT + ตรวจ token_version (revoke หลัง logout)
+│   ├── db.ts                            # Neon Serverless client (HTTP, cached)
+│   ├── logger.ts                        # บันทึก Audit Log ลงตาราง audit_logs
+│   └── utils.ts                         # getClientInfo, errorResponse, validateTransactionPayload
+├── proxy.ts                             # Centralized CORS, Rate Limiting (Upstash) & Preflight
+├── next.config.js                       # Next.js Config
 ├── schema.sql                           # สคริปต์ SQL สร้างตารางใน Neon Database
+├── vercel.json                          # กำหนด Region (sin1 - Singapore)
 ├── .env.example                         # แม่แบบตัวแปรสภาพแวดล้อม
 └── package.json                         # Dependencies & Scripts
 ```
@@ -81,9 +89,12 @@ backend/
 
 | ชื่อตัวแปร | คำอธิบาย | ตัวอย่างค่า |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | Connection String สำหรับ Neon Postgres Database | `postgresql://user:pass@ep-xyz.neon.tech/neondb?sslmode=require` |
-| `JWT_SECRET` | คีย์สำหรับสร้างและตรวจสอบความถูกต้องของ JWT Token | `your-super-secret-jwt-key` |
-| `ALLOWED_ORIGINS` | (Optional) รายชื่อ Domain ที่อนุญาตให้ทำ CORS (คั่นด้วย comma) | `https://myapp.com,http://localhost:3000` |
+| `DATABASE_URL` | Connection String สำหรับ Neon Postgres Database (แนะนำใช้ host แบบ pooled `-pooler` สำหรับ production) | `postgresql://user:pass@ep-xyz-pooler.neon.tech/neondb?sslmode=require` |
+| `JWT_SECRET` | คีย์สำหรับสร้างและตรวจสอบความถูกต้องของ JWT Token (บังคับ — ถ้าไม่ตั้ง เซิร์ฟเวอร์จะไม่เริ่มทำงาน) | `your-super-secret-jwt-key` |
+| `ADMIN_KEY` | รหัสผ่านสำหรับดู Audit Logs ที่ `/logs` และ `/api/logs` (ใช้ header `x-admin-key`) | `openssl rand -hex 16` |
+| `UPSTASH_REDIS_REST_URL` | (Optional) URL ของ Upstash Redis สำหรับ Rate Limiting แบบ distributed — ถ้าไม่ตั้งจะใช้ in-memory limiter (เหมาะ dev เท่านั้น) | `https://xxx.upstash.io` |
+| `UPSTASH_REDIS_REST_TOKEN` | (Optional) Token ของ Upstash Redis | `AX_xxxxx` |
+| `ALLOWED_ORIGINS` | (Optional) รายชื่อ Domain ที่อนุญาตให้ทำ CORS (คั่นด้วย comma) — ถ้าไม่ตั้งจะอนุญาตทุก origin (`*`) เหมาะสำหรับ API ที่ให้เพื่อนๆ ใช้งาน | `https://myapp.com,http://localhost:3000` |
 
 ---
 
@@ -113,8 +124,13 @@ bun dev
 ## 🗄 การตั้งค่าฐานข้อมูล (Database Setup)
 
 คัดลอกคำสั่ง SQL จากไฟล์ [`schema.sql`](./schema.sql) นำไปรันใน **Neon SQL Editor** เพื่อสร้างตาราง:
-- `users`: เก็บข้อมูลผู้ใช้และรหัสผ่านที่ hash แล้ว
+- `users`: เก็บข้อมูลผู้ใช้และรหัสผ่านที่ hash แล้ว (พร้อมคอลัมน์ `token_version` สำหรับเพิกถอน token เมื่อ logout)
 - `transactions`: เก็บรายการรายรับ-รายจ่าย
+- `audit_logs`: เก็บประวัติการใช้งาน (login, logout, CRUD รายการ)
+
+สคริปต์เขียนให้รันซ้ำได้ (`IF NOT EXISTS`) — ถ้ามีข้อมูลอยู่แล้วก็รันซ้ำได้โดยไม่ลบข้อมูลเดิม เวลาเพิ่มคอลัมน์ใหม่ (เช่น `token_version`) ก็แค่รันใหม่อีกครั้ง
+
+> **สำคัญ**: สำหรับ production บน Vercel ให้ใช้ **pooled endpoint** (host ที่มี `-pooler`) ของ Neon เพื่อรองรับ connection จำนวนมาก สลับกลับไปใช้ host ตรง (direct) เท่านั้นเมื่อทำ migration ผ่านเครื่องมือที่ต้องมี session เดียวกัน
 
 ---
 
@@ -151,7 +167,7 @@ Content-Type: application/json
 
 ### Base URL
 - **Local**: `http://localhost:3000`
-- **Production**: `https://your-domain.vercel.app`
+- **Production**: `https://flutter-backend-iota.vercel.app`
 
 ---
 
@@ -162,7 +178,7 @@ Content-Type: application/json
 
 - **Method / Endpoint**: `POST /api/auth/register`
 - **Auth Required**: ❌ ไม่ต้องมี
-- **Rate Limit**: 30 requests / minute
+- **Rate Limit**: 30 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
 
 **Request Body**:
 ```json
@@ -207,7 +223,7 @@ curl -X POST http://localhost:3000/api/auth/register \
 
 - **Method / Endpoint**: `POST /api/auth/login`
 - **Auth Required**: ❌ ไม่ต้องมี
-- **Rate Limit**: 30 requests / minute
+- **Rate Limit**: 30 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
 
 **Request Body**:
 ```json
@@ -271,10 +287,10 @@ curl -X GET http://localhost:3000/api/auth/me \
 ---
 
 #### 1.4 ออกจากระบบ (Logout User)
-ล้างสถานะ Session / Cookie
+ออกจากระบบ — เพิกถอน token ปัจจุบันทั้งหมด (บังคับให้ token เก่าใช้ไม่ได้ทันที) พร้อมล้าง Cookie
 
 - **Method / Endpoint**: `POST /api/auth/logout`
-- **Auth Required**: ❌ ไม่ต้องมี
+- **Auth Required**: ❌ ไม่ต้องมี (เรียกตอนล็อกอินอยู่ก็ได้)
 
 **Response (200 OK)**:
 ```json
@@ -302,6 +318,8 @@ curl -X POST http://localhost:3000/api/auth/logout
   - `startDate` *(optional)*: รูปแบบ `YYYY-MM-DD`
   - `endDate` *(optional)*: รูปแบบ `YYYY-MM-DD`
   - `category` *(optional)*: ชื่อหมวดหมู่ (ค้นหาแบบ Partial match)
+  - `page` *(optional)*: หน้าที่ต้องการ (เริ่ม 1)
+  - `limit` *(optional)*: จำนวนต่อหน้า (ค่าเริ่มต้น 50, สูงสุด 200)
 
 **Response (200 OK)**:
 ```json
@@ -310,6 +328,12 @@ curl -X POST http://localhost:3000/api/auth/logout
     "totalIncome": 45000.00,
     "totalExpense": 12500.50,
     "balance": 32499.50
+  },
+  "pagination": {
+    "page": 1,
+    "limit": 50,
+    "totalItems": 120,
+    "totalPages": 3
   },
   "transactions": [
     {
@@ -327,14 +351,16 @@ curl -X POST http://localhost:3000/api/auth/logout
 }
 ```
 
+> ยอดรวมใน `summary` คำนวณจากรายการทั้งหมดที่ตรงกับตัวกรอง (ไม่ใช่แค่หน้าที่แสดง)
+
 **cURL Example**:
 ```bash
-# ดึงรายการทั้งหมด
+# ดึงรายการทั้งหมด (หน้าแรก, 50 รายการ)
 curl -X GET http://localhost:3000/api/transactions \
   -H "Authorization: Bearer <TOKEN>"
 
-# กรองเฉพาะรายจ่ายหมวดอาหาร เดือนสิงหาคม 2026
-curl -X GET "http://localhost:3000/api/transactions?type=expense&category=อาหาร&startDate=2026-08-01&endDate=2026-08-31" \
+# กรองเฉพาะรายจ่ายหมวดอาหาร เดือนสิงหาคม 2026 หน้า 2
+curl -X GET "http://localhost:3000/api/transactions?type=expense&category=อาหาร&startDate=2026-08-01&endDate=2026-08-31&page=2&limit=50" \
   -H "Authorization: Bearer <TOKEN>"
 ```
 
@@ -485,17 +511,19 @@ curl -X DELETE http://localhost:3000/api/transactions/7a9b1c2d-3e4f-5a6b-7c8d-9e
     { "id": "business", "name": "ธุรกิจส่วนตัว", "icon": "storefront" },
     { "id": "investment", "name": "การลงทุน", "icon": "trending_up" },
     { "id": "freelance", "name": "งานฟรีแลนซ์", "icon": "work" },
-    { "id": "other_income", "name": "รายรับอื่นๆ", "icon": "account_balance_wallet" }
+    { "id": "gift", "name": "ของขวัญ / โบนัส", "icon": "card_giftcard" },
+    { "id": "other_income", "name": "รายได้อื่นๆ", "icon": "add_circle" }
   ],
   "expense": [
     { "id": "food", "name": "อาหารและเครื่องดื่ม", "icon": "restaurant" },
     { "id": "transport", "name": "การเดินทาง / น้ำมัน", "icon": "directions_car" },
-    { "id": "utilities", "name": "ค่าน้ำ / ค่าไฟ / เน็ต", "icon": "home" },
-    { "id": "shopping", "name": "ช้อปปิ้ง", "icon": "shopping_cart" },
-    { "id": "entertainment", "name": "บันเทิง / ท่องเที่ยว", "icon": "movie" },
-    { "id": "health", "name": "สุขภาพ / รักษาพยาบาล", "icon": "local_hospital" },
+    { "id": "shopping", "name": "ช้อปปิ้ง", "icon": "shopping_bag" },
+    { "id": "bills", "name": "ค่าน้ำ/ค่าไฟ/เน็ต", "icon": "receipt_long" },
+    { "id": "housing", "name": "ค่าบ้าน / ค่าเช่า", "icon": "home" },
+    { "id": "entertainment", "name": "ความบันเทิง", "icon": "movie" },
+    { "id": "health", "name": "สุขภาพ / ยา", "icon": "medical_services" },
     { "id": "education", "name": "การศึกษา", "icon": "school" },
-    { "id": "other_expense", "name": "รายจ่ายอื่นๆ", "icon": "more_horiz" }
+    { "id": "other_expense", "name": "รายจ่ายอื่นๆ", "icon": "remove_circle" }
   ]
 }
 ```
@@ -513,7 +541,7 @@ curl -X GET http://localhost:3000/api/categories
 - **Method / Endpoint**: `GET /api/reports/summary`
 - **Auth Required**: ✅ `Authorization: Bearer <token>`
 - **Query Parameters**:
-  - `month` *(optional)*: รูปแบบ `YYYY-MM` (หากไม่ระบุจะใช้เดือนปัจจุบัน)
+  - `month` *(optional)*: รูปแบบ `YYYY-MM` (หากไม่ระบุจะสรุปแบบทุกช่วงเวลา — response `month` จะเป็น `"all"`)
 
 **Response (200 OK)**:
 ```json
@@ -588,8 +616,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 class ApiService {
   // สำหรับ Android Emulator ให้ใช้ http://10.0.2.2:3000
   // สำหรับ iOS Simulator / Web ให้ใช้ http://localhost:3000
-  // สำหรับ เครื่องจริง ให้ใช้ IP ของคอมพิวเตอร์ เช่น http://192.168.1.50:3000
-  static const String baseUrl = 'http://10.0.2.2:3000/api';
+  // สำหรับ เครื่องจริง / เพื่อนๆ ให้ใช้ Production:
+  static const String baseUrl = 'https://flutter-backend-iota.vercel.app/api';
   static const storage = FlutterSecureStorage();
 
   // 1. เข้าสู่ระบบ (Login)
@@ -671,8 +699,15 @@ class ApiService {
     return response.statusCode == 201;
   }
 
-  // 4. ออกจากระบบ (Logout)
+  // 4. ออกจากระบบ (Logout) - เพิกถอน Token ฝั่งเซิร์ฟเวอร์ + ลบ Token ในเครื่อง
   static Future<void> logout() async {
+    final token = await storage.read(key: 'jwt_token');
+    if (token != null) {
+      await http.post(
+        Uri.parse('$baseUrl/auth/logout'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+    }
     await storage.delete(key: 'jwt_token');
   }
 }
@@ -692,10 +727,14 @@ class ApiService {
    ```
 2. **Import โปรเจกต์ใน Vercel Dashboard**:
    - เชื่อมต่อกับ Repository ใน [vercel.com](https://vercel.com)
-3. **ตั้งค่า Environment Variables**:
-   - เพิ่ม `DATABASE_URL` (Neon Postgres Connection String)
-   - เพิ่ม `JWT_SECRET`
-4. **Deploy**: ระบบจะ Build และให้บริการผ่าน HTTPS URL ทันที
+3. **ตั้งค่า Environment Variables** (Project → Settings → Environment Variables):
+   - `DATABASE_URL` — ใช้ pooled endpoint (`-pooler`) สำหรับ production
+   - `JWT_SECRET` — คีย์ 32+ ตัวอักษรสุ่ม
+   - `ADMIN_KEY` — รหัสสำหรับดู Audit Logs (สุ่มด้วย `openssl rand -hex 16`)
+   - `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` *(Optional)* — ตั้งเพื่อ Rate Limit แบบ distributed
+   - `ALLOWED_ORIGINS` *(Optional)* — ระบุเฉพาะโดเมนที่ต้องการ (ถ้าให้เพื่อนใช้หลาย origin ก็ไม่ต้องตั้ง จะอนุญาตทุก origin)
+4. **รัน migration** บน Neon (รัน `schema.sql` ที่ Neon SQL Editor — อย่างน้อยต้องมีคอลัมน์ `token_version` ในตาราง `users`)
+5. **Deploy**: ระบบจะ Build และให้บริการผ่าน HTTPS URL ทันที
 
 ---
 

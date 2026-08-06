@@ -13,7 +13,7 @@ const hasUpstash = !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_
 const distributedLimiter = hasUpstash
   ? new Ratelimit({
       redis: Redis.fromEnv(),
-      limiter: Ratelimit.slidingWindow(10, '1 m'),
+      limiter: Ratelimit.slidingWindow(30, '1 m'),
       prefix: 'rl:auth',
       analytics: false,
     })
