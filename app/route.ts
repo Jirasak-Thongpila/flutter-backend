@@ -21,10 +21,6 @@ export async function GET() {
       meta: {
         categories: 'GET /api/categories',
         reportsSummary: 'GET /api/reports/summary?month=YYYY-MM',
-        logs: 'GET /api/logs?action=ACTION_NAME&limit=50',
-      },
-      webDashboard: {
-        logsViewer: '/logs',
       },
     },
   });

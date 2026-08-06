@@ -17,8 +17,6 @@
   - [1. ระบบยืนยันตัวตน (Authentication API)](#1-ระบบยืนยันตัวตน-authentication-api)
   - [2. ระบบจัดการรายรับ-รายจ่าย (Transactions API)](#2-ระบบจัดการรายรับ-รายจ่าย-transactions-api)
   - [3. หมวดหมู่และรายงานสรุป (Categories & Analytics API)](#3-หมวดหมู่และรายงานสรุป-categories--analytics-api)
-  - [4. ระบบบันทึกประวัติการใช้งาน (System Audit Logs API)](#4-ระบบบันทึกประวัติการใช้งาน-system-audit-logs-api)
-- [💻 Web Dashboard สำหรับดู Logs](#-web-dashboard-สำหรับดู-logs)
 - [📱 คู่มือการนำไปใช้กับ Flutter (Flutter Integration Guide)](#-คู่มือการนำไปใช้กับ-flutter-flutter-integration-guide)
 - [☁️ การ Deploy ขึ้น Vercel (Deployment)](#️-การ-deploy-ขึ้น-vercel-deployment)
 - [📜 License](#-license)
@@ -32,7 +30,6 @@
 - **Complete Transactions CRUD**: เพิ่ม, ดึงรายการ, แก้ไข และลบรายการรายรับ-รายจ่าย พร้อมคำนวณยอดรวมคงเหลืออัตโนมัติ
 - **Multi-criteria Filtering**: คัดกรองข้อมูลตามประเภท (`income` / `expense`), หมวดหมู่, หรือช่วงวันที่ (`startDate` - `endDate`)
 - **Monthly Analytics**: รายงานสรุปภาพรวมการเงินและคำนวณสัดส่วนรายจ่ายแยกตามหมวดหมู่ประจำเดือน
-- **Audit Logging System**: ระบบบันทึก Log การใช้งานและ Admin Dashboard ดูประวัติย้อนหลัง (`/logs`)
 
 ---
 
@@ -53,8 +50,6 @@
 backend/
 ├── app/
 │   ├── route.ts                         # GET / (API Status & Endpoint Overview)
-│   ├── logs/
-│   │   └── page.tsx                     # Web Admin Dashboard สำหรับดู Audit Logs (/logs)
 │   └── api/
 │       ├── auth/
 │       │   ├── login/route.ts           # POST /api/auth/login
@@ -66,14 +61,11 @@ backend/
 │       │   └── [id]/route.ts            # PUT, DELETE /api/transactions/:id
 │       ├── categories/
 │       │   └── route.ts                 # GET /api/categories
-│       ├── reports/
-│       │   └── summary/route.ts         # GET /api/reports/summary
-│       └── logs/
-│           └── route.ts                 # GET, POST /api/logs
+│       └── reports/
+│           └── summary/route.ts         # GET /api/reports/summary
 ├── lib/
 │   ├── auth.ts                          # ช่วยสร้างและตรวจสอบ JWT Token
 │   ├── db.ts                            # การเชื่อมต่อ Neon Postgres Pool
-│   ├── logger.ts                        # ระบบบันทึก Audit Log ลงฐานข้อมูล
 │   └── utils.ts                         # Helper functions สำหรับ CORS, IP extraction & error handling
 ├── proxy.ts                             # Centralized CORS & Rate Limiting Proxy Middleware
 ├── schema.sql                           # สคริปต์ SQL สร้างตารางใน Neon Database
@@ -91,7 +83,6 @@ backend/
 | :--- | :--- | :--- |
 | `DATABASE_URL` | Connection String สำหรับ Neon Postgres Database | `postgresql://user:pass@ep-xyz.neon.tech/neondb?sslmode=require` |
 | `JWT_SECRET` | คีย์สำหรับสร้างและตรวจสอบความถูกต้องของ JWT Token | `your-super-secret-jwt-key` |
-| `ADMIN_KEY` | (Optional) คีย์สำหรับเข้าถึง Admin Log API และ Web Viewer | `admin1234` |
 | `ALLOWED_ORIGINS` | (Optional) รายชื่อ Domain ที่อนุญาตให้ทำ CORS (คั่นด้วย comma) | `https://myapp.com,http://localhost:3000` |
 
 ---
@@ -124,7 +115,6 @@ bun dev
 คัดลอกคำสั่ง SQL จากไฟล์ [`schema.sql`](./schema.sql) นำไปรันใน **Neon SQL Editor** เพื่อสร้างตาราง:
 - `users`: เก็บข้อมูลผู้ใช้และรหัสผ่านที่ hash แล้ว
 - `transactions`: เก็บรายการรายรับ-รายจ่าย
-- `audit_logs`: เก็บประวัติการใช้งานและเหตุการณ์สำคัญในระบบ
 
 ---
 
@@ -135,11 +125,6 @@ bun dev
 ```http
 Authorization: Bearer <your_jwt_token>
 Content-Type: application/json
-```
-
-### Admin Request Header (เฉพาะ Admin Logs API)
-```http
-x-admin-key: <your_admin_key>
 ```
 
 ### โครงสร้าง Response เมื่อเกิดข้อผิดพลาด (Error Response Format)
@@ -580,77 +565,6 @@ curl -X GET "http://localhost:3000/api/reports/summary?month=2026-08" \
 
 ---
 
-### 4. ระบบบันทึกประวัติการใช้งาน (System Audit Logs API)
-
-#### 4.1 ดึงประวัติ Audit Logs (Admin Only)
-ดึงรายการบันทึกเหตุการณ์ในระบบ
-
-- **Method / Endpoint**: `GET /api/logs`
-- **Auth Required**: ✅ `x-admin-key: <ADMIN_KEY>` (หรือระบุผ่าน Header)
-- **Query Parameters**:
-  - `limit` *(optional)*: จำนวนรายการ (default: 50, max: 200)
-  - `action` *(optional)*: กรองตามประเภทเหตุการณ์ เช่น `AUTH_LOGIN`, `TRANSACTION_CREATE`
-
-**Response (200 OK)**:
-```json
-{
-  "total": 1,
-  "logs": [
-    {
-      "id": "1",
-      "user_id": "e3b0c442-98fc-42c2-8419-482d8c36b856",
-      "user_email": "somchai@example.com",
-      "action": "AUTH_LOGIN",
-      "details": { "ip": "127.0.0.1" },
-      "ip_address": "127.0.0.1",
-      "user_agent": "Mozilla/5.0...",
-      "created_at": "2026-08-05T12:00:00.000Z"
-    }
-  ]
-}
-```
-
-**cURL Example**:
-```bash
-curl -X GET "http://localhost:3000/api/logs?limit=50&action=AUTH_LOGIN" \
-  -H "x-admin-key: admin1234"
-```
-
----
-
-#### 4.2 บันทึก Audit Log ใหม่ (Submit Audit Log)
-- **Method / Endpoint**: `POST /api/logs`
-- **Auth Required**: ✅ `Authorization: Bearer <token>` หรือ `x-admin-key: <ADMIN_KEY>`
-
-**Request Body**:
-```json
-{
-  "action": "APP_EVENT",
-  "details": {
-    "event": "user_clicked_export",
-    "format": "csv"
-  }
-}
-```
-
-**Response (201 Created)**:
-```json
-{
-  "message": "Log recorded successfully"
-}
-```
-
----
-
-## 💻 Web Dashboard สำหรับดู Logs
-
-ระบบมีหน้าจอ Web Dashboard สำหรับผู้ดูแลระบบ (Admin) เพื่อดูและค้นหา Audit Logs แบบเรียลไทม์ผ่านเว็บเบราว์เซอร์:
-
-- **URL**: `http://localhost:3000/logs`
-- **การเข้าใช้งาน**: กรอก **Admin Key** (ตามที่ตั้งไว้ในไฟล์ `.env` เช่น `admin1234`) เพื่อดูประวัติการเข้าสู่ระบบ, การสร้าง/แก้ไข/ลบรายการ และเหตุการณ์สำคัญต่างๆ
-
----
-
 ## 📱 คู่มือการนำไปใช้กับ Flutter (Flutter Integration Guide)
 
 ตัวอย่างการเขียน `ApiService` สำหรับแอปพลิเคชัน Flutter:
@@ -781,7 +695,6 @@ class ApiService {
 3. **ตั้งค่า Environment Variables**:
    - เพิ่ม `DATABASE_URL` (Neon Postgres Connection String)
    - เพิ่ม `JWT_SECRET`
-   - เพิ่ม `ADMIN_KEY` (Optional)
 4. **Deploy**: ระบบจะ Build และให้บริการผ่าน HTTPS URL ทันที
 
 ---
