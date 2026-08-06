@@ -13,7 +13,7 @@ const hasUpstash = !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_
 const distributedLimiter = hasUpstash
   ? new Ratelimit({
       redis: Redis.fromEnv(),
-      limiter: Ratelimit.slidingWindow(30, '1 m'),
+      limiter: Ratelimit.slidingWindow(100, '1 m'),
       prefix: 'rl:auth',
       analytics: false,
     })
@@ -21,7 +21,7 @@ const distributedLimiter = hasUpstash
 
 // In-memory fallback limiter (per-instance only; fine for dev, not for prod scale-out)
 const MEMORY_WINDOW_MS = 60 * 1000;
-const MEMORY_MAX_REQUESTS = 30;
+const MEMORY_MAX_REQUESTS = 100;
 const memoryLimitMap = new Map<string, { count: number; resetTime: number }>();
 
 interface RateLimitResult {

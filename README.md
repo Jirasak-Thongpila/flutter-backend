@@ -178,7 +178,7 @@ Content-Type: application/json
 
 - **Method / Endpoint**: `POST /api/auth/register`
 - **Auth Required**: ❌ ไม่ต้องมี
-- **Rate Limit**: 30 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
+- **Rate Limit**: 100 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
 
 **Request Body**:
 ```json
@@ -223,7 +223,7 @@ curl -X POST http://localhost:3000/api/auth/register \
 
 - **Method / Endpoint**: `POST /api/auth/login`
 - **Auth Required**: ❌ ไม่ต้องมี
-- **Rate Limit**: 30 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
+- **Rate Limit**: 100 requests / minute (ต่อ IP ต่อ endpoint, คิดแบบ sliding window)
 
 **Request Body**:
 ```json
