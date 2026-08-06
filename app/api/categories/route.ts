@@ -23,5 +23,10 @@ export async function GET() {
     ],
   };
 
-  return NextResponse.json(categories, { status: 200 });
+  return NextResponse.json(categories, {
+    status: 200,
+    headers: {
+      'Cache-Control': 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=86400',
+    },
+  });
 }
