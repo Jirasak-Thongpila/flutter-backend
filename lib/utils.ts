@@ -49,6 +49,15 @@ export interface TransactionValidationResult {
 }
 
 /**
+ * Validates a YYYY-MM-DD date string and ensures it is a real calendar date.
+ */
+export function isValidDateString(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/**
  * Validates transaction payload for create and update operations.
  */
 export function validateTransactionPayload(body: any): TransactionValidationResult {
@@ -62,16 +71,26 @@ export function validateTransactionPayload(body: any): TransactionValidationResu
     return { valid: false, error: 'Type must be either "income" or "expense"' };
   }
 
-  const parsedAmount = parseFloat(amount);
-  if (isNaN(parsedAmount) || parsedAmount <= 0) {
-    return { valid: false, error: 'Amount must be a positive number' };
+  // Amount must be a positive number with at most 2 decimal places
+  const rawAmount = typeof amount === 'number' ? String(amount) : amount;
+  if (typeof rawAmount !== 'string' || !/^\d+(\.\d{1,2})?$/.test(rawAmount.trim())) {
+    return { valid: false, error: 'Amount must be a positive number with up to 2 decimal places' };
+  }
+
+  const parsedAmount = parseFloat(rawAmount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 9999999999.99) {
+    return { valid: false, error: 'Amount must be between 0 and 9,999,999,999.99' };
   }
 
   if (!category || typeof category !== 'string' || !category.trim()) {
     return { valid: false, error: 'Category is required' };
   }
 
-  // Format date or fallback to YYYY-MM-DD
+  if (category.trim().length > 100) {
+    return { valid: false, error: 'Category must be 100 characters or fewer' };
+  }
+
+  // Format date or fallback to local YYYY-MM-DD
   let formattedDate = date;
   if (!formattedDate || typeof formattedDate !== 'string') {
     // Local date string YYYY-MM-DD
@@ -80,7 +99,11 @@ export function validateTransactionPayload(body: any): TransactionValidationResu
     const month = String(now.getMonth() + 1).padStart(2, '0');
     const day = String(now.getDate()).padStart(2, '0');
     formattedDate = `${year}-${month}-${day}`;
+  } else if (!isValidDateString(formattedDate)) {
+    return { valid: false, error: 'Date must be a valid date in YYYY-MM-DD format' };
   }
+
+  const cleanedDescription = typeof description === 'string' ? description.trim() : null;
 
   return {
     valid: true,
@@ -88,7 +111,7 @@ export function validateTransactionPayload(body: any): TransactionValidationResu
       type,
       amount: parsedAmount,
       category: category.trim(),
-      description: typeof description === 'string' ? description.trim() : null,
+      description: cleanedDescription ? cleanedDescription.slice(0, 500) : null,
       date: formattedDate,
     },
   };

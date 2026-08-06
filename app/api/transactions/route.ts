@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { logEvent } from '@/lib/logger';
-import { getClientInfo, validateTransactionPayload, errorResponse } from '@/lib/utils';
+import { getClientInfo, validateTransactionPayload, errorResponse, isValidDateString } from '@/lib/utils';
 
 /**
  * GET /api/transactions
  * Fetches transactions list for the authenticated user and calculates summary totals.
- * Optional query params: type (income|expense), startDate, endDate, category
+ * Optional query params: type (income|expense), startDate, endDate, category, page, limit
  */
 export async function GET(request: Request) {
   const authUser = await getAuthUser(request);
@@ -21,6 +21,19 @@ export async function GET(request: Request) {
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
     const category = searchParams.get('category');
+
+    if ((startDate && !isValidDateString(startDate)) || (endDate && !isValidDateString(endDate))) {
+      return NextResponse.json(
+        { error: 'Invalid date format. Use YYYY-MM-DD for startDate/endDate.' },
+        { status: 400 }
+      );
+    }
+    // Pagination parameters
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const page = Math.max(1, isNaN(rawPage) ? 1 : rawPage);
+    const limit = Math.min(Math.max(1, isNaN(rawLimit) ? 50 : rawLimit), 200);
+    const offset = (page - 1) * limit;
 
     let whereClause = `WHERE user_id = $1`;
     const params: any[] = [authUser.userId];
@@ -45,24 +58,46 @@ export async function GET(request: Request) {
       whereClause += ` AND category ILIKE $${params.length}`;
     }
 
+    const limitParamIndex = params.length + 1;
+    const offsetParamIndex = params.length + 2;
+    params.push(limit, offset);
+
     const combinedSql = `
       WITH filtered AS (
         SELECT id, user_id, type, amount, category, description, date::text as date, created_at, updated_at
         FROM transactions ${whereClause}
+      ),
+      summary AS (
+        SELECT
+          COUNT(*)::integer AS total_items,
+          COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
+          COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
+        FROM filtered
+      ),
+      paginated AS (
+        SELECT *
+        FROM filtered
+        ORDER BY date DESC, created_at DESC
+        LIMIT $${limitParamIndex} OFFSET $${offsetParamIndex}
       )
       SELECT
-        COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
-        COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense,
-        COALESCE(json_agg(f ORDER BY f.date DESC, f.created_at DESC) FILTER (WHERE f.id IS NOT NULL), '[]'::json) AS transactions
-      FROM filtered f;
+        s.total_items,
+        s.total_income,
+        s.total_expense,
+        COALESCE(json_agg(p ORDER BY p.date DESC, p.created_at DESC) FILTER (WHERE p.id IS NOT NULL), '[]'::json) AS transactions
+      FROM summary s
+      LEFT JOIN paginated p ON TRUE
+      GROUP BY s.total_items, s.total_income, s.total_expense;
     `;
 
     const result = await query(combinedSql, params);
     const row = result.rows[0] || {};
+    const totalItems = parseInt(row.total_items || 0, 10);
     const totalIncome = parseFloat(row.total_income || 0);
     const totalExpense = parseFloat(row.total_expense || 0);
     const balance = totalIncome - totalExpense;
     const transactions = row.transactions || [];
+    const totalPages = Math.ceil(totalItems / limit) || 1;
 
     return NextResponse.json(
       {
@@ -70,6 +105,12 @@ export async function GET(request: Request) {
           totalIncome,
           totalExpense,
           balance,
+        },
+        pagination: {
+          page,
+          limit,
+          totalItems,
+          totalPages,
         },
         transactions,
       },

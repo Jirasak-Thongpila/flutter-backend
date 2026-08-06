@@ -21,7 +21,7 @@ export async function POST(request: Request) {
 
     // Query user by email from Neon DB
     const result = await query(
-      'SELECT id, fname, lname, email, password_hash FROM users WHERE email = $1',
+      'SELECT id, fname, lname, email, password_hash, token_version FROM users WHERE email = $1',
       [cleanEmail]
     );
 
@@ -47,8 +47,7 @@ export async function POST(request: Request) {
     const token = signToken({
       userId: user.id,
       email: user.email,
-      fname: user.fname,
-      lname: user.lname,
+      version: Number(user.token_version || 0),
     });
 
     const { ipAddress, userAgent } = getClientInfo(request);

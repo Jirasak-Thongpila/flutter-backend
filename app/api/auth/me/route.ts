@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { errorResponse } from '@/lib/utils';
 
 export async function GET(request: Request) {
   const authUser = await getAuthUser(request);
@@ -30,11 +31,7 @@ export async function GET(request: Request) {
       { status: 200 }
     );
   } catch (error) {
-    console.error('[API Error /api/auth/me]', error);
-    // Fallback to JWT payload user if DB query fails
-    return NextResponse.json(
-      { user: authUser },
-      { status: 200 }
-    );
+    return errorResponse(error, 'Failed to fetch user profile');
   }
 }
+

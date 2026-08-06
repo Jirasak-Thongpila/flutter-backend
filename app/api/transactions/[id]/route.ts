@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { logEvent } from '@/lib/logger';
+import { getClientInfo, validateTransactionPayload, errorResponse } from '@/lib/utils';
 
 interface RouteParams {
   params: Promise<{
@@ -39,45 +40,27 @@ export async function PUT(request: Request, { params }: RouteParams) {
     }
 
     const body = await request.json();
-    const { type, amount, category, description, date } = body;
+    const validation = validateTransactionPayload(body);
 
-    // Validation
-    if (!type || !['income', 'expense'].includes(type)) {
+    if (!validation.valid || !validation.data) {
       return NextResponse.json(
-        { error: "Invalid transaction type. Must be 'income' or 'expense'." },
+        { error: validation.error || 'Invalid payload' },
         { status: 400 }
       );
     }
 
-    const numericAmount = parseFloat(amount);
-    if (isNaN(numericAmount) || numericAmount <= 0) {
-      return NextResponse.json(
-        { error: 'Amount must be a positive number.' },
-        { status: 400 }
-      );
-    }
-
-    if (!category || !category.trim()) {
-      return NextResponse.json(
-        { error: 'Category is required.' },
-        { status: 400 }
-      );
-    }
-
-    const transactionDate = date && !isNaN(Date.parse(date)) ? date : new Date().toISOString().split('T')[0];
+    const { type, amount, category, description, date } = validation.data;
 
     const result = await query(
       `UPDATE transactions
        SET type = $1, amount = $2, category = $3, description = $4, date = $5, updated_at = CURRENT_TIMESTAMP
        WHERE id = $6 AND user_id = $7
        RETURNING id, user_id, type, amount, category, description, date::text as date, updated_at`,
-      [type, numericAmount, category.trim(), description ? description.trim() : '', transactionDate, id, authUser.userId]
+      [type, amount, category, description, date, id, authUser.userId]
     );
 
     const updatedTx = result.rows[0];
-
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || 'unknown';
+    const { ipAddress, userAgent } = getClientInfo(request);
 
     await logEvent({
       userId: authUser.userId,
@@ -101,12 +84,8 @@ export async function PUT(request: Request, { params }: RouteParams) {
       },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Error updating transaction:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to update transaction' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to update transaction');
   }
 }
 
@@ -138,8 +117,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
       );
     }
 
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
-    const userAgent = request.headers.get('user-agent') || 'unknown';
+    const { ipAddress, userAgent } = getClientInfo(request);
 
     await logEvent({
       userId: authUser.userId,
@@ -153,23 +131,8 @@ export async function DELETE(request: Request, { params }: RouteParams) {
       { message: 'Transaction deleted successfully', id },
       { status: 200 }
     );
-  } catch (error: any) {
-    console.error('Error deleting transaction:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to delete transaction' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to delete transaction');
   }
-}
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
-  });
 }
 

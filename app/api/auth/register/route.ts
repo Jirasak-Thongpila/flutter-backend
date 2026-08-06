@@ -29,6 +29,27 @@ export async function POST(request: Request) {
       );
     }
 
+    if (password.length > 128) {
+      return NextResponse.json(
+        { error: 'Password must be 128 characters or fewer.' },
+        { status: 400 }
+      );
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 255) {
+      return NextResponse.json(
+        { error: 'Please provide a valid email address.' },
+        { status: 400 }
+      );
+    }
+
+    if (cleanFname.length > 100 || cleanLname.length > 100) {
+      return NextResponse.json(
+        { error: 'First and last names must be 100 characters or fewer.' },
+        { status: 400 }
+      );
+    }
+
     // Check if user already exists
     const existingUser = await query(
       'SELECT id FROM users WHERE email = $1',
@@ -71,8 +92,7 @@ export async function POST(request: Request) {
     const token = signToken({
       userId: newUser.id,
       email: newUser.email,
-      fname: newUser.fname,
-      lname: newUser.lname,
+      version: Number(newUser.token_version || 0),
     });
 
     const response = NextResponse.json(

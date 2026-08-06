@@ -98,11 +98,29 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    // Reject oversized request bodies early
+    const contentLength = Number(request.headers.get('content-length') || '0');
+    if (contentLength > 50_000) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch (e) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
+
     const { action, details } = body;
 
-    if (!action || typeof action !== 'string') {
+    if (!action || typeof action !== 'string' || !action.trim()) {
       return NextResponse.json({ error: 'Action is required' }, { status: 400 });
+    }
+
+    // Cap and normalize details to keep audit_logs rows bounded
+    let safeDetails: string | null = null;
+    if (details !== undefined && details !== null) {
+      safeDetails = JSON.stringify(details).slice(0, 2000);
     }
 
     const { ipAddress, userAgent } = getClientInfo(request);
@@ -110,7 +128,7 @@ export async function POST(request: Request) {
     await logEvent({
       userId: authUser?.userId || null,
       action: action.trim().slice(0, 100),
-      details,
+      details: safeDetails,
       ipAddress,
       userAgent,
     });

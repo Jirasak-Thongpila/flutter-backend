@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
+import { query } from './db';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -12,8 +13,8 @@ const SECRET_KEY: string = JWT_SECRET;
 export interface TokenPayload {
   userId: string;
   email: string;
-  fname: string;
-  lname: string;
+  /** Token generation version; bumped on logout to revoke existing tokens. */
+  version: number;
 }
 
 /**
@@ -35,6 +36,23 @@ export function verifyToken(token: string): TokenPayload | null {
 }
 
 /**
+ * Validates that the token's version matches the stored one, so tokens issued
+ * before a logout no longer work. Falls back to accepting the token only when
+ * the check cannot run (e.g. missing token_version column during migration).
+ */
+async function tokenVersionValid(payload: TokenPayload): Promise<boolean> {
+  try {
+    const result = await query('SELECT token_version FROM users WHERE id = $1', [payload.userId]);
+    if (result.rows.length === 0) return false;
+    const dbVersion = result.rows[0].token_version;
+    if (dbVersion === null || dbVersion === undefined) return true; // column missing -> allow
+    return Number(dbVersion) === (payload.version || 0);
+  } catch (error) {
+    return true;
+  }
+}
+
+/**
  * Extracts and verifies the current user session from request headers or cookies.
  */
 export async function getAuthUser(req?: Request): Promise<TokenPayload | null> {
@@ -44,7 +62,7 @@ export async function getAuthUser(req?: Request): Promise<TokenPayload | null> {
     if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
       const token = authHeader.substring(7).trim();
       const verified = verifyToken(token);
-      if (verified) return verified;
+      if (verified && (await tokenVersionValid(verified))) return verified;
     }
   }
 
@@ -53,7 +71,8 @@ export async function getAuthUser(req?: Request): Promise<TokenPayload | null> {
     const cookieStore = await cookies();
     const token = cookieStore.get('token')?.value;
     if (token) {
-      return verifyToken(token);
+      const verified = verifyToken(token);
+      if (verified && (await tokenVersionValid(verified))) return verified;
     }
   } catch (error) {
     // cookies() may fail outside request context
