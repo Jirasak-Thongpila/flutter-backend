@@ -28,7 +28,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(
       { user: result.rows[0] },
-      { status: 200 }
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     return errorResponse(error, 'Failed to fetch user profile');

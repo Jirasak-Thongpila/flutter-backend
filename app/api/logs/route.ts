@@ -73,7 +73,7 @@ export async function GET(request: Request) {
           };
         }),
       },
-      { status: 200 }
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     return errorResponse(error, 'Internal server error while fetching logs.');

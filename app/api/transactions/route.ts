@@ -114,7 +114,7 @@ export async function GET(request: Request) {
         },
         transactions,
       },
-      { status: 200 }
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     return errorResponse(error, 'Failed to fetch transactions');

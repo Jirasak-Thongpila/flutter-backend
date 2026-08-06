@@ -59,7 +59,7 @@ export async function GET(request: Request) {
           count: parseInt(row.count, 10),
         })),
       },
-      { status: 200 }
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     return errorResponse(error, 'Failed to generate report summary');

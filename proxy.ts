@@ -1,21 +1,81 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { Ratelimit } from '@upstash/ratelimit';
+import { Redis } from '@upstash/redis';
 
-// Simple in-memory rate limiter for serverless instance / single process
-// Map<IP, { count: number, resetTime: number }>
-const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+const AUTH_PATHS = ['/api/auth/login', '/api/auth/register'];
 
-// Clean up stale entries every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, value] of rateLimitMap.entries()) {
-    if (now > value.resetTime) {
-      rateLimitMap.delete(key);
+// Distributed rate limiter via Upstash Redis (HTTP-based, works on the edge and
+// across all serverless instances). Falls back to an in-memory limiter when
+// Upstash env vars are absent (e.g. local development).
+const hasUpstash = !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
+
+const distributedLimiter = hasUpstash
+  ? new Ratelimit({
+      redis: Redis.fromEnv(),
+      limiter: Ratelimit.slidingWindow(10, '1 m'),
+      prefix: 'rl:auth',
+      analytics: false,
+    })
+  : null;
+
+// In-memory fallback limiter (per-instance only; fine for dev, not for prod scale-out)
+const MEMORY_WINDOW_MS = 60 * 1000;
+const MEMORY_MAX_REQUESTS = 30;
+const memoryLimitMap = new Map<string, { count: number; resetTime: number }>();
+
+interface RateLimitResult {
+  limited: boolean;
+  retryAfter?: number;
+  limit: number;
+  remaining: number;
+}
+
+function getClientIp(request: NextRequest): string {
+  const forwarded = request.headers.get('x-forwarded-for');
+  const realIp = request.headers.get('x-real-ip');
+  return forwarded ? forwarded.split(',')[0].trim() : realIp || '127.0.0.1';
+}
+
+async function checkRateLimit(request: NextRequest, pathname: string): Promise<RateLimitResult> {
+  const identifier = `${pathname}:${getClientIp(request)}`;
+
+  if (distributedLimiter) {
+    const { success, limit, remaining, reset } = await distributedLimiter.limit(identifier);
+    if (success) {
+      return { limited: false, limit, remaining };
     }
+    return {
+      limited: true,
+      limit,
+      remaining: 0,
+      retryAfter: Math.max(1, Math.ceil((reset - Date.now()) / 1000)),
+    };
   }
-}, 5 * 60 * 1000);
 
-export function proxy(request: NextRequest) {
+  // In-memory fallback
+  const now = Date.now();
+  let record = memoryLimitMap.get(identifier);
+  if (!record || now >= record.resetTime) {
+    record = { count: 1, resetTime: now + MEMORY_WINDOW_MS };
+    memoryLimitMap.set(identifier, record);
+    return { limited: false, limit: MEMORY_MAX_REQUESTS, remaining: MEMORY_MAX_REQUESTS - 1 };
+  }
+
+  record.count += 1;
+  const remaining = Math.max(0, MEMORY_MAX_REQUESTS - record.count);
+  if (remaining === 0) {
+    return {
+      limited: true,
+      limit: MEMORY_MAX_REQUESTS,
+      remaining: 0,
+      retryAfter: Math.ceil((record.resetTime - now) / 1000),
+    };
+  }
+  return { limited: false, limit: MEMORY_MAX_REQUESTS, remaining };
+}
+
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Only apply to API routes
@@ -50,42 +110,23 @@ export function proxy(request: NextRequest) {
     });
   }
 
-  // Apply Rate Limiting specifically on sensitive Auth endpoints (login, register)
-  if (pathname === '/api/auth/login' || pathname === '/api/auth/register') {
-    const forwarded = request.headers.get('x-forwarded-for');
-    const realIp = request.headers.get('x-real-ip');
-    const ip = forwarded ? forwarded.split(',')[0].trim() : realIp || '127.0.0.1';
-
-    const now = Date.now();
-    const windowMs = 60 * 1000; // 1 minute window
-    const maxRequests = 30; // Max 30 requests per minute per IP
-
-    const key = `${pathname}:${ip}`;
-    const record = rateLimitMap.get(key);
-
-    if (record && now < record.resetTime) {
-      record.count += 1;
-      if (record.count > maxRequests) {
-        const retryAfter = Math.ceil((record.resetTime - now) / 1000);
-        return NextResponse.json(
-          {
-            error: 'Too many authentication attempts. Please try again later.',
-            retryAfter,
+  // Apply Rate Limiting on sensitive Auth endpoints (login, register)
+  if (AUTH_PATHS.includes(pathname)) {
+    const result = await checkRateLimit(request, pathname);
+    if (result.limited) {
+      return NextResponse.json(
+        { error: 'Too many authentication attempts. Please try again later.', retryAfter: result.retryAfter },
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            'Retry-After': String(result.retryAfter),
+            'X-RateLimit-Limit': String(result.limit),
+            'X-RateLimit-Remaining': String(result.remaining),
+            'X-RateLimit-Reset': String(Math.ceil(Date.now() / 1000) + (result.retryAfter || 0)),
           },
-          {
-            status: 429,
-            headers: {
-              ...corsHeaders,
-              'Retry-After': String(retryAfter),
-              'X-RateLimit-Limit': String(maxRequests),
-              'X-RateLimit-Remaining': '0',
-              'X-RateLimit-Reset': String(Math.ceil(record.resetTime / 1000)),
-            },
-          }
-        );
-      }
-    } else {
-      rateLimitMap.set(key, { count: 1, resetTime: now + windowMs });
+        }
+      );
     }
   }
 
